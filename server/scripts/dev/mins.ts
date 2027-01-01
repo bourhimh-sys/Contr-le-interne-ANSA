@@ -1,0 +1,10 @@
+import { PV1, PV2 } from '../../tests/fixtures/minutes.js';
+import { analyze, detectFollowups } from '../../src/lib/minutes-analysis.js';
+const a = analyze([{ page: 1, text: PV1 }]);
+console.log(JSON.stringify(a.meta, null, 0));
+for (const i of a.items) console.log(i.kind.padEnd(11), i.status, '| R:', i.responsible, '| D:', i.due_date, i.due_text, '| A:', i.amount_cents, i.financial_impact ? 'FIN' : '', i.needs_committee ? 'COMITE' : '', '|', i.text.slice(0, 90));
+console.log(a.keywords, a.themes);
+const b = analyze([{ page: 1, text: PV2 }]);
+const prior = a.items.filter((i) => i.kind === 'decision' || i.kind === 'action' || i.kind === 'probleme').map((i, k) => ({ id: k, text: i.text, status: null, kind: i.kind }));
+for (const f of detectFollowups(prior, b.units)) console.log('SUIVI', f.kind, f.score, '|', prior[f.item_id].text.slice(0, 60), '=>', f.passage.slice(0, 70));
+for (const i of b.items) console.log('B', i.kind, '|', i.text.slice(0, 80));

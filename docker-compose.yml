@@ -1,0 +1,28 @@
+# Déploiement simple sur un serveur (VPS) : PostgreSQL + application.
+# 1) cp .env.example .env et renseigner POSTGRES_PASSWORD ; 2) docker compose up -d --build
+# Placer ensuite un proxy inverse HTTPS (Caddy ou Nginx) devant le port 3000 et passer COOKIE_SECURE=true.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: club_cdg
+      POSTGRES_USER: club
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}
+      TZ: Africa/Casablanca
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U club"], interval: 10s, retries: 5 }
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://club:${POSTGRES_PASSWORD}@db:5432/club_cdg
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      SESSION_HOURS: ${SESSION_HOURS:-12}
+    volumes: [uploads:/data/uploads, ./backups:/app/backups]
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  pgdata:
+  uploads:

@@ -1,0 +1,2 @@
+﻿reference;fournisseur;categorie;departement;date_engagement;montant_engage;montant_facture;date_facture;date_echeance;valide_par;notes
+;Fournisseur exemple;Déplacements et hébergement;Équipe première;02/09/2026;12000,00;12000,00;05/09/2026;05/10/2026;Trésorier;Ligne d'exemple à supprimer

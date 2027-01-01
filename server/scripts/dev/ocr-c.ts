@@ -1,0 +1,12 @@
+import '../../src/lib/platform-node.js';
+import { shutdownOcr } from '../../src/lib/platform-node.js';
+import { truth, sheetTable, scanned } from '../../tests/fixtures/sheets2.js';
+import { extractFromPdf } from '../../src/lib/sheet-pipeline.js';
+const V = (x: any) => (x && typeof x === 'object' && 'value' in x ? x.value : x);
+const t = truth('FC Test Feuilles');
+const o = JSON.parse(process.argv[2] ?? '{"skew":0.6}');
+const { sheet, doc } = await extractFromPdf(new Uint8Array(await scanned(await sheetTable(t), o)));
+console.log(doc.pages.map((p) => [p.method, p.rotation, p.confidence, p.warnings]));
+for (const e of sheet.events) console.log(V(e.minute), V(e.side), V(e.type), V(e.number), V(e.numberIn), e.origin, e.flags, e.minute.prov?.source);
+console.log(sheet.warnings);
+await shutdownOcr();

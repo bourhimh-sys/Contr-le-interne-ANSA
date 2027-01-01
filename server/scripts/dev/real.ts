@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import '../../src/lib/platform-node.js';
+import { extractFromPdf } from '../../src/lib/sheet-pipeline.js';
+const V = (x: any) => (x && typeof x === 'object' && 'value' in x ? x.value : x);
+const { sheet, doc } = await extractFromPdf(new Uint8Array(fs.readFileSync(process.argv[2])));
+console.log(doc.method, doc.numPages, sheet.layout, "alias", V(sheet.home.alias), V(sheet.away.alias), "cat", V(sheet.category));
+for (const k of ['date', 'time', 'season', 'competition', 'round', 'venue', 'city', 'referee', 'score', 'halftime']) console.log(k, JSON.stringify(V((sheet as any)[k])));
+console.log('home', V(sheet.home.name), '| away', V(sheet.away.name), '| coach', V(sheet.home.coach), V(sheet.away.coach));
+for (const o of sheet.officials) console.log('off', o.role, V(o.name));
+for (const sd of ['home', 'away'] as const) console.log(sd, sheet[sd].players.length, sheet[sd].players.map((p) => `${V(p.number)}:${V(p.name)}${V(p.starter) ? '' : '(R)'}${V(p.license) ? '' : '[nolic]'}`).join(' | '));
+for (const e of sheet.events) console.log('ev', V(e.minute), V(e.side), V(e.type), V(e.number), V(e.name), V(e.numberIn), V(e.nameIn), e.flags.join(','));
+console.log(sheet.warnings);
+import('../../src/lib/platform-node.js').then(m=>m.shutdownOcr());
