@@ -50,7 +50,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }).catch(() => setSeasons([]));
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => { if (me) reloadSeasons(); }, [me, reloadSeasons]);
+  useEffect(() => { if (!me) return; if (me.permissions.includes('dashboard.read')) reloadSeasons(); else setSeasons([]); }, [me, reloadSeasons]);
   useEffect(() => { const h = () => setMe(null); window.addEventListener('cdg:unauthorized', h); return () => window.removeEventListener('cdg:unauthorized', h); }, []);
 
   const season = seasons.find((s) => s.id === seasonId) ?? null;

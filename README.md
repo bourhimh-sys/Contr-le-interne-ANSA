@@ -2,7 +2,7 @@
 
 Application web de contrôle de gestion pour clubs de football marocains (amateurs, semi-professionnels ou professionnels) :
 budget, recettes et créances, dépenses et dettes, trésorerie et rapprochement bancaire, contrats, KPI financiers, sportifs,
-de formation et de gouvernance, alertes paramétrables, actions correctives, rapports mensuels (PDF / Excel / CSV) et importation de données.
+de formation et de gouvernance, **Store officiel et gestion du stock**, alertes paramétrables, actions correctives, rapports mensuels (PDF / Excel / CSV) et importation de données.
 
 - Langue : français · Devise : MAD · Dates affichées JJ/MM/AAAA · Fuseau : Africa/Casablanca · Périodicité : mensuelle + cumul de saison
 - Documentation : [`docs/GUIDE_UTILISATEUR.md`](docs/GUIDE_UTILISATEUR.md) · [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (modèle de données, écrans, formules)
@@ -89,18 +89,19 @@ npm run seed            # crée « FC Démonstration (données fictives) » ; --
 ```
 
 Comptes : `admin@demo.club`, `president@demo.club`, `dg@demo.club`, `finance@demo.club`, `sport@demo.club`,
-`formation@demo.club`, `administratif@demo.club`, `auditeur@demo.club` — mot de passe `Demo2026club` (variable `DEMO_PASSWORD`).
+`formation@demo.club`, `administratif@demo.club`, `auditeur@demo.club`, `responsable_store@demo.club`, `magasinier@demo.club`, `vendeur@demo.club` — mot de passe `Demo2026club` (variable `DEMO_PASSWORD`).
 Le club de démonstration est un club séparé, marqué `is_demo` : un bandeau le signale dans l'interface et chaque page des rapports porte la mention « DONNÉES FICTIVES ».
 Tous les noms, montants, seuils et objectifs qu'il contient sont inventés. **Ne pas lancer le seed sur une base de production** ou supprimer ce club ensuite.
 
 ## Tests
 
 ```bash
-npm test        # 92 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
+npm test        # 227 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
                 # permissions, isolation entre clubs, budget et versions, opérations validées, persistance,
                 # alertes, import (doublons/erreurs), clôtures, exports PDF/Excel/CSV, journal d'audit,
                 # feuilles de match (texte, colonnes décalées, OCR de scans, noms proches, incohérences, ré-import),
-                # archives (décisions/propositions, confidentialité, recherche sourcée, suivi), migrations sans perte
+                # archives (décisions/propositions, confidentialité, recherche sourcée, suivi), migrations sans perte,
+                # Store : calculs CMP / FIFO, ventes simultanées, droits, retours, inventaires, exports, rapprochement financier
 ```
 
 Les tests d'intégration **réinitialisent** la base `TEST_DATABASE_URL` : ne jamais la faire pointer vers la base de production.
@@ -187,7 +188,21 @@ de démonstration et la vérification a été refaite sur une copie de la base e
 de déployer la mise à jour.** La version HTML autonome conserve automatiquement une copie des données avant toute mise à jour du schéma
 (téléchargeable dans « Sauvegarde locale »).
 
+## Store et gestion du stock
+
+Menu **Store & gestion du stock** : tableau de bord, catalogue et variantes, stock, entrées et sorties, achats et fournisseurs, ventes (caisse et ticket PDF),
+commandes clients, clients, retours / échanges / avoirs, inventaires, rentabilité et rapprochement, rapports PDF / Excel, paramètres.
+Mode d'emploi : `docs/GUIDE_UTILISATEUR.md` (« Store officiel et gestion du stock ») ; règles de calcul et de contrôle : `docs/ARCHITECTURE.md`.
+
+- **Mise à jour d'une installation existante** : la migration `013_store.sql` s'applique au démarrage ; elle ajoute des tables et élargit des contraintes, sans modifier les données. Faites d'abord une sauvegarde.
+- **Mise en service** : le Store reste vide tant qu'un administrateur ne l'a pas mis en service (menu Store). Aucun produit ni chiffre fictif n'est créé.
+- Données fictives du Store : uniquement dans le club de démonstration (`npm run seed`).
+
 ## Ce qui reste à faire / limites connues
+
+- Store : montants TTC, la TVA n'est pas ventilée ; pas d'acompte sur une commande client ; un retour validé ne s'annule pas ; un écart entre la facture
+  et la réception est porté au résultat sans réévaluer le stock ; les avoirs n'expirent pas ; pas de clôture de caisse journalière ni d'import Excel des produits.
+  Les utilisateurs dont les droits ont été personnalisés n'ont pas le Store d'office : cochez les droits voulus dans « Utilisateurs ».
 
 - Feuilles de match : valider le format sur quelques feuilles **réelles** de votre ligue / FRMF ; noms en écriture arabe non lus par l'OCR français ;
   scans flous ou très basse résolution = corrections manuelles plus nombreuses (le document original est affiché à côté).

@@ -98,7 +98,7 @@ export function createPdf(o: { brand: Brand; title: string; subtitle?: string; a
       }
       doc.fillColor('#111'); doc.x = X;
     },
-    table(cols: Col[], rows: any[][], o2: { fs?: number; total?: any[]; empty?: string } = {}) {
+    table(cols: Col[], rows: any[][], o2: { fs?: number; total?: any[]; empty?: string; strong?: boolean[] } = {}) {
       const fs = o2.fs ?? 7.5;
       // Colonnes de montants : « MAD » porté une seule fois dans l'en-tête, pour des chiffres lisibles sur une ligne
       const isMad = (v: any) => typeof v === 'string' && /^-?[\d\s.,]+ MAD$/.test(v);
@@ -122,7 +122,7 @@ export function createPdf(o: { brand: Brand; title: string; subtitle?: string; a
       };
       head();
       if (!rows.length) { doc.font('R').fontSize(8).fillColor(MUTED).text(o2.empty ?? 'Aucun élément sur la période.', X + 3, doc.y + 3, { width: W() }); doc.fillColor('#111'); doc.moveDown(0.6); }
-      rows.forEach((rw, i) => line(rw, false, i % 2 === 1));
+      rows.forEach((rw, i) => line(rw, !!o2.strong?.[i], i % 2 === 1));
       if (o2.total && rows.length) line(o2.total, true, false);
       doc.moveDown(0.5); doc.x = X;
     },

@@ -10,6 +10,7 @@ import { REV_SELECT, withRevStatus, EXP_SELECT, withExpStatus } from '../routes/
 import { schoolDashboard } from '../routes/school.js';
 import { chargeBalanceSql, DOC_TYPES } from './school.js';
 import { madPdf as mad, numPdf as num, dfrPdf as dfr, type Pdf } from './pdf.js';
+import { renderSections, buildReport, STORE_REPORTS } from './store-reports.js';
 import { loadRisks, riskSettings, kriBoard, levelOf, score, STATUSES as RSTATUS, STRATEGIES, LEVELS, SEVERITIES, KRI_STATUS, PROBABILITY, IMPACT } from './risks.js';
 
 export interface EtatParams {
@@ -18,7 +19,7 @@ export interface EtatParams {
   departmentId: number | null; departmentName: string | null; teamId: number | null; youthCategoryId: number | null;
   scope: DeptScope | null;
 }
-interface Etat { key: string; group: string; label: string; description: string; perms: string[]; clubWide?: boolean; school?: boolean; render: (pdf: Pdf, p: EtatParams) => Promise<void> }
+interface Etat { key: string; group: string; label: string; description: string; perms: string[]; clubWide?: boolean; school?: boolean; store?: boolean; render: (pdf: Pdf, p: EtatParams) => Promise<void> }
 
 const S: Record<string, string> = {
   prevue: 'Prévue', due: 'Due', partiellement_encaissee: 'Part. encaissée', encaissee: 'Encaissée', en_retard: 'En retard', annulee: 'Annulée',
@@ -385,6 +386,15 @@ export const ETATS: Etat[] = [
         moves.map((m) => [dfr(m.move_date), T[m.type] ?? m.type, `${m.designation}${m.size ? ` (${m.size})` : ''}`, m.quantity, m.last_name ? `${m.last_name} ${m.first_name}` : '—']), { empty: 'Aucun mouvement sur la période.' });
     },
   },
+  // ------------------------------------------------------------ Store officiel : les rapports du module, à la période choisie
+  ...STORE_REPORTS.map((r): Etat => ({
+    key: `store_${r.key}`, group: 'Store officiel', label: r.label, description: r.description, perms: r.perms, store: true,
+    async render(pdf, p) {
+      const st = (await one<any>('SELECT near_min_pct, valuation FROM store_settings WHERE club_id=$1', [p.clubId]))!; const today = todayCasablanca();
+      const rep = await buildReport(r.key, { clubId: p.clubId, from: p.from, to: p.to, filter: { clubId: p.clubId, from: p.from, to: p.to }, filterLabel: '', near: st.near_min_pct, valuation: st.valuation, money: userCan(p.req, 'store.finance.read') || userCan(p.req, 'store.purchase'), asOf: r.key === 'stock' && p.to < today ? p.to : null });
+      pdf.title(`Store : ${r.label.toLowerCase()}`, rep.subtitle); renderSections(pdf, rep);
+    },
+  })),
   // ------------------------------------------------------------ Management des risques
   {
     key: 'risques_rapport', group: 'Management des risques', label: 'Rapport de management des risques', perms: ['risk.read'],
@@ -595,9 +605,11 @@ function riskFiche(pdf: Pdf, r: any) {
 export async function availableEtats(req: Request) {
   const scope = await scopeOf(req);
   const school = await one<any>('SELECT department_id FROM school_settings WHERE club_id=$1', [req.user!.club_id]);
+  const shop = await one<any>('SELECT department_id FROM store_settings WHERE club_id=$1', [req.user!.club_id]);
   return ETATS.filter((e) => {
     if (!e.perms.some((p) => userCan(req, p as any))) return false;
     if (e.clubWide && scope) return false;
+    if (e.store && (!shop || (scope && !scope.deps.includes(shop.department_id)))) return false;
     if (e.school && (!school || (scope && !scope.deps.includes(school.department_id)))) return false;
     return true;
   });

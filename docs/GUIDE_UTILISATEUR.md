@@ -285,3 +285,56 @@ Rubrique **Management des risques** du menu (8 écrans). Démarche inspirée de 
 **Rapports.** Onglet Rapports et historiques : rapport mensuel, trimestriel, annuel (PDF), cartographie complète, registre détaillé, actions correctives, incidents, risques financiers, export Excel complet ; historique de toutes les modifications (utilisateur, date et heure, ancienne et nouvelle valeur). Les mêmes états sont dans Pilotage > États PDF.
 
 **Droits.** Consultation (risk.read), saisie (risk.write), validation (risk.validate : alertes, archivage, clôture, suppression). Par défaut : président et directeur général ont les trois ; responsables financier, sportif, formation et secrétariat consultent et saisissent ; l'auditeur consulte ; les stagiaires n'y ont pas accès sauf droit ajouté. Paramètres (seuils, catégories, KRI) : administrateur. Un compte limité à des départements ne voit que les risques et incidents de ses départements, pas les KRI ni les alertes (qui portent sur tout le club).
+
+## Store officiel et gestion du stock
+
+Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de son profil.
+
+### Mise en service (administrateur, une seule fois)
+
+1. Ouvrez la rubrique et cliquez sur **Mettre en service** : catégories, tailles, modes de paiement et caisse du Store sont créés. Aucun produit ni chiffre n'est inventé.
+2. Dans **Paramètres du Store**, choisissez la méthode de valorisation (coût moyen pondéré ou FIFO), la remise maximale d'un vendeur, le message du ticket, et le compte crédité par chaque mode de paiement.
+3. Dans **Utilisateurs**, créez les comptes avec les profils Responsable du Store, Magasinier et Vendeur.
+4. Saisissez les fournisseurs, puis les produits avec leurs tailles et couleurs.
+5. **Stock de départ** : lancez un inventaire (nature « ouverture », proposée d'office la première fois), saisissez les quantités comptées et validez-le. Les quantités entrent au prix d'achat de la fiche.
+
+### Vendre
+
+**Ventes > Nouvelle vente** : touchez un produit puis sa taille, ou scannez le code-barres. Ajoutez au besoin une remise, un client, plusieurs modes de paiement ou un avoir. La somme remise par le client donne la monnaie à rendre.
+**Valider la vente** sort les articles du stock, enregistre la recette du club et propose le ticket PDF. Le nom du client est facultatif, sauf pour une vente à crédit.
+
+- Quantité supérieure au stock : refusée. Seul l'administrateur peut l'autoriser, avec une justification.
+- Remise au-delà du plafond et vente à crédit : réservées au responsable du Store.
+- Annulation : depuis le **Journal des ventes**, avec un motif, par une autre personne que le vendeur.
+
+### Commandes clients
+
+Une commande **confirmée** réserve le stock sans le sortir. **Remettre au client** la transforme en vente.
+
+### Acheter
+
+1. **Achats et fournisseurs > Nouvelle commande**, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
+2. Une autre personne habilitée (président, directeur, responsable du Store) **valide**. Une fois la commande passée au fournisseur, la dépense est engagée dans les finances.
+3. Le magasinier **réceptionne** : quantités acceptées et refusées, en une ou plusieurs fois. Le stock n'augmente qu'à la **validation** de la réception.
+4. Enregistrez la facture ; le responsable financier enregistre les paiements.
+
+Pour un achat immédiat sans commande, utilisez **Achat direct**.
+
+### Retours, échanges, avoirs
+
+Partez de la vente : **Retour ou échange**. Indiquez la quantité, l'état du produit et la solution (remboursement, échange ou avoir). Seul un article **neuf et revendable** revient en stock.
+Un article **en attente de contrôle** n'y revient qu'après décision. Un avoir se règle sur une prochaine vente ou se rembourse.
+
+### Mouvements et inventaires
+
+- **Entrées et sorties** : chaque changement de quantité y figure, avec son auteur et sa pièce. Pertes, dons, échantillons et produits défectueux s'y déclarent avec un motif. Une quantité ne se corrige jamais directement sur la fiche.
+- **Inventaires** : ouvrez un comptage, saisissez les quantités, justifiez chaque écart et transmettez. Le stock n'est corrigé qu'à la validation par une autre personne. Les ventes faites pendant le comptage sont prises en compte.
+
+### Suivre la rentabilité
+
+- **Tableau de bord du Store** : chiffres de la période, alertes et tâches à traiter, avec filtres par période, produit, catégorie et vendeur.
+- **Analyse et rentabilité** : du chiffre d'affaires au résultat réel. La marge brute n'est pas le bénéfice : saisissez loyer, personnel ou publicité du Store dans **Dépenses et dettes**, département « Store officiel ».
+- **Rapprochement financier** : vérifie que ventes, encaissements, achats et stock concordent avec la comptabilité du club.
+- **Rapports** : 11 rapports en PDF et Excel, et le journal d'audit du Store (ancienne et nouvelle valeur).
+
+Dans Finances, les opérations du Store portent une référence « STO-… ». Elles se modifient uniquement depuis le Store : **ne les saisissez pas une seconde fois**.

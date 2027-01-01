@@ -55,6 +55,8 @@ const GROUPS: [string, [string, string][]][] = [
   ['Management des risques', [['risk.read', 'Consulter les risques, KRI, incidents'], ['risk.write', 'Créer, évaluer, actions de traitement, incidents'], ['risk.validate', 'Valider ou rejeter les alertes, archiver, clôturer']]],
   ['École de loisirs', [['school.read', 'Consulter l’école (enfants, entraînements)'], ['school.families', 'Familles et dossiers des enfants'], ['school.write', 'Inscrire, modifier les dossiers'],
     ['school.finance.read', 'Consulter échéances, paiements, impayés'], ['school.finance', 'Encaisser, éditer les reçus'], ['school.validate', 'Valider remises, annulations, rappels'], ['school.stock', 'Gérer les équipements']]],
+  ['Store & gestion du stock', [['store.read', 'Consulter le Store (catalogue, disponibilités)'], ['store.sell', 'Enregistrer les ventes et commandes, imprimer les reçus'], ['store.stock', 'Mouvements, réceptions, inventaires'], ['store.manage', 'Gérer produits, clients, retours, ventes'],
+    ['store.purchase', 'Gérer fournisseurs et achats'], ['store.validate', 'Valider commandes, inventaires, annulations'], ['store.finance.read', 'Consulter chiffre d’affaires, marges, rapprochement'], ['store.pay', 'Payer les fournisseurs']]],
   ['Gouvernance', [['governance.read', 'Consulter les plans d’action'], ['governance.write', 'Gérer les plans d’action']]],
   ['Archives', [['archives.read', 'Consulter les comptes rendus'], ['archives.import', 'Archiver des documents'], ['archives.edit', 'Corriger / valider les fiches'], ['archives.export', 'Exporter'], ['archives.confidential', 'Documents confidentiels']]],
   ['Contrôle', [['audit.read', 'Journal d’audit']]],

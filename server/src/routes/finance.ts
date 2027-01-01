@@ -7,10 +7,11 @@ import { scopeOf, isRestricted, inList, assertDepartment } from '../lib/scope.js
 import { revenueStatus, expenseStatus, todayCasablanca, monthStart, monthEnd, monthsBetween } from '../lib/kpi-core.js';
 import { treasuryAt, kpiF1, treasuryForecast, budgetVsActual, getSeason } from '../lib/kpi.js';
 
-/** Recettes et dépenses créées par le module École : modifiables uniquement depuis ce module (synchronisation garantie). */
-async function notSchool(req: any, table: 'revenues' | 'expenses', id: any) {
+/** Recettes et dépenses créées par les modules École et Store : modifiables uniquement depuis ces modules (synchronisation garantie). */
+async function notFromModule(req: any, table: 'revenues' | 'expenses', id: any) {
   const r = await one<any>(`SELECT data_origin FROM ${table} WHERE id=$1 AND club_id=$2`, [id, req.user!.club_id]);
   if (r?.data_origin === 'ecole') throw new HttpError(409, 'Opération gérée par le module École de loisirs : modifiez-la depuis ce module.');
+  if (r?.data_origin === 'store') throw new HttpError(409, 'Opération gérée par le Store officiel : modifiez-la depuis ce module (ventes, retours ou achats).');
 }
 async function depOf(req: any, table: 'revenues' | 'expenses', id: any) {
   if (!isRestricted(req)) return;
@@ -212,7 +213,7 @@ finance.post('/revenues', requirePerm('finance.write'), ah(async (req, res) => {
 }));
 
 finance.put('/revenues/:id', requirePerm('finance.write'), ah(async (req, res) => {
-  await notSchool(req, 'revenues', req.params.id);
+  await notFromModule(req, 'revenues', req.params.id);
   await depOf(req, 'revenues', req.params.id);
   await assertDepartment(req, req.body?.department_id ?? null, 'choisissez l’un de vos départements');
   const before = await one<any>('SELECT * FROM revenues WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
@@ -238,7 +239,7 @@ finance.post('/revenues/:id/validate', requirePerm('finance.validate'), ah(async
   res.json(r);
 }));
 finance.post('/revenues/:id/cancel', requirePerm('finance.write'), ah(async (req, res) => {
-  await notSchool(req, 'revenues', req.params.id);
+  await notFromModule(req, 'revenues', req.params.id);
   await depOf(req, 'revenues', req.params.id);
   const { reason } = parse(z.object({ reason: zText().min(5, "Motif d'annulation obligatoire") }), req.body);
   const before = await one<any>('SELECT * FROM revenues WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
@@ -252,7 +253,7 @@ finance.post('/revenues/:id/cancel', requirePerm('finance.write'), ah(async (req
 }));
 
 finance.post('/revenues/:id/receipts', requirePerm('finance.write'), ah(async (req, res) => {
-  await notSchool(req, 'revenues', req.params.id);
+  await notFromModule(req, 'revenues', req.params.id);
   const d = parse(z.object({ receipt_date: zDate, amount_cents: zCents.min(1, 'Montant strictement positif'), account_id: zId, method: opt(zText(40)) }), req.body);
   const r = await one<any>('SELECT * FROM revenues WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
   if (!r) throw new HttpError(404, 'Recette introuvable.');
@@ -268,9 +269,10 @@ finance.post('/revenues/:id/receipts', requirePerm('finance.write'), ah(async (r
 }));
 finance.delete('/receipts/:id', requirePerm('finance.write'), ah(async (req, res) => {
   const { reason } = req.body ?? {};
-  const x = await one<any>('SELECT rr.*, r.club_id, r.validated_at, r.reference FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id WHERE rr.id=$1 AND r.club_id=$2', [req.params.id, cid(req)]);
+  const x = await one<any>('SELECT rr.*, r.club_id, r.validated_at, r.reference, r.data_origin FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id WHERE rr.id=$1 AND r.club_id=$2', [req.params.id, cid(req)]);
   if (!x) throw new HttpError(404, 'Encaissement introuvable.');
   if (await one('SELECT 1 FROM school_payment_allocations WHERE revenue_receipt_id=$1', [x.id])) throw new HttpError(409, 'Encaissement d’un reçu de l’école de loisirs : annulez le reçu depuis le module École.');
+  if (x.data_origin === 'store') throw new HttpError(409, 'Règlement géré par le Store officiel : corrigez-le depuis la vente ou le retour correspondant.');
   assertCanEditValidated(req, x, reason); await assertPeriodOpen(cid(req), x.receipt_date);
   const m = await one('SELECT id FROM bank_movements WHERE receipt_id=$1', [x.id]);
   if (m) throw new HttpError(409, 'Encaissement rapproché avec un relevé : annulez d\'abord le rapprochement.');
@@ -333,7 +335,7 @@ finance.post('/expenses', requirePerm('finance.write'), ah(async (req, res) => {
 }));
 
 finance.put('/expenses/:id', requirePerm('finance.write'), ah(async (req, res) => {
-  await notSchool(req, 'expenses', req.params.id);
+  await notFromModule(req, 'expenses', req.params.id);
   await depOf(req, 'expenses', req.params.id);
   await assertDepartment(req, req.body?.department_id ?? null, 'choisissez l’un de vos départements');
   const before = await one<any>('SELECT * FROM expenses WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
@@ -362,7 +364,7 @@ finance.post('/expenses/:id/validate', requirePerm('finance.validate'), ah(async
   res.json(r);
 }));
 finance.post('/expenses/:id/cancel', requirePerm('finance.write'), ah(async (req, res) => {
-  await notSchool(req, 'expenses', req.params.id);
+  await notFromModule(req, 'expenses', req.params.id);
   await depOf(req, 'expenses', req.params.id);
   const { reason } = parse(z.object({ reason: zText().min(5, "Motif d'annulation obligatoire") }), req.body);
   const before = await one<any>('SELECT * FROM expenses WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
@@ -463,14 +465,15 @@ finance.get('/reconciliation', requirePerm('finance.read'), ah(async (req, res) 
   await assertOwned('bank_accounts', accountId, cid(req));
   const movements = await q<any>('SELECT * FROM bank_movements WHERE account_id=$1 AND receipt_id IS NULL AND payment_id IS NULL ORDER BY mv_date', [accountId]);
   const receipts = await q<any>(`SELECT rr.id, rr.receipt_date d, rr.amount_cents, r.reference, tp.name tiers FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id LEFT JOIN third_parties tp ON tp.id=r.third_party_id
-    WHERE rr.account_id=$1 AND NOT r.cancelled AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.receipt_id=rr.id) ORDER BY rr.receipt_date`, [accountId]);
+    WHERE rr.account_id=$1 AND NOT r.cancelled AND rr.kind<>'compensation' AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.receipt_id=rr.id) ORDER BY rr.receipt_date`, [accountId]);
   const payments = await q<any>(`SELECT ep.id, ep.payment_date d, ep.amount_cents, e.reference, tp.name tiers FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id LEFT JOIN third_parties tp ON tp.id=e.third_party_id
     WHERE ep.account_id=$1 AND NOT e.cancelled AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.payment_id=ep.id) ORDER BY ep.payment_date`, [accountId]);
   const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
   const suggestions = movements.map((m) => {
-    const pool = m.amount_cents > 0 ? receipts.filter((r) => r.amount_cents === m.amount_cents) : payments.filter((p) => p.amount_cents === -m.amount_cents);
+    // sortie d'argent : paiement d'une dépense ou remboursement d'un client du Store (encaissement négatif)
+    const pool = [...receipts.filter((r) => r.amount_cents === m.amount_cents).map((r) => ({ ...r, kind: 'receipt' })), ...payments.filter((p) => p.amount_cents === -m.amount_cents).map((p) => ({ ...p, kind: 'payment' }))];
     const best = pool.filter((x) => days(x.d, m.mv_date) <= 10).sort((a, b) => days(a.d, m.mv_date) - days(b.d, m.mv_date))[0];
-    return best ? { movement_id: m.id, kind: m.amount_cents > 0 ? 'receipt' : 'payment', target_id: best.id, reference: best.reference } : null;
+    return best ? { movement_id: m.id, kind: best.kind, target_id: best.id, reference: best.reference } : null;
   }).filter(Boolean);
   res.json({ movements, receipts, payments, suggestions });
 }));

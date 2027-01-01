@@ -104,14 +104,14 @@ function Reconciliation() {
                 <thead className="bg-stone-50 text-[11px] uppercase text-ink-500"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 text-left">Libellé</th><th className="px-3 text-right">Montant</th><th className="px-3 text-left">Opération correspondante</th><th /></tr></thead>
                 <tbody className="divide-y divide-stone-100">{d.data.movements.map((m: any) => {
                   const sug = d.data.suggestions.find((s: any) => s.movement_id === m.id);
-                  const pool = m.amount_cents > 0 ? d.data.receipts.filter((r: any) => r.amount_cents === m.amount_cents) : d.data.payments.filter((p: any) => p.amount_cents === -m.amount_cents);
-                  const kind = m.amount_cents > 0 ? 'receipt' : 'payment';
-                  const chosen = sel[m.id] ?? (sug ? String(sug.target_id) : '');
+                  const pool = m.amount_cents > 0 ? d.data.receipts.filter((r: any) => r.amount_cents === m.amount_cents) : [...d.data.payments.filter((p: any) => p.amount_cents === -m.amount_cents), ...d.data.receipts.filter((r: any) => r.amount_cents === m.amount_cents)];   // un remboursement du Store est un encaissement négatif
+                  const keyOf = (x: any) => `${d.data.receipts.includes(x) ? 'receipt' : 'payment'}:${x.id}`;
+                  const suggested = sug ? `${sug.kind ?? (m.amount_cents > 0 ? 'receipt' : 'payment')}:${sug.target_id}` : ''; const chosen = sel[m.id] ?? suggested;
                   return (
                     <tr key={m.id}><td className="px-3 py-2">{dfr(m.mv_date)}</td><td className="px-3">{m.label}</td><td className={cx('px-3 text-right tabular-nums', m.amount_cents < 0 ? 'text-red-700' : 'text-emerald-700')}>{mad(m.amount_cents)}</td>
-                      <td className="px-3">{pool.length ? <Select className="h-8 py-1 text-xs" value={chosen} onChange={(v) => setSel({ ...sel, [m.id]: v })} placeholder="— Choisir —" options={pool.map((x: any) => ({ value: x.id, label: `${x.reference} · ${dfr(x.d)} · ${x.tiers ?? ''}` }))} />
+                      <td className="px-3">{pool.length ? <Select className="h-8 py-1 text-xs" value={chosen} onChange={(v) => setSel({ ...sel, [m.id]: v })} placeholder="— Choisir —" options={pool.map((x: any) => ({ value: keyOf(x), label: `${x.reference} · ${dfr(x.d)} · ${x.tiers ?? ''}` }))} />
                         : <span className="text-xs text-ink-500">Aucune opération de même montant : enregistrez l'opération (ex. frais bancaires) puis rapprochez.</span>}</td>
-                      <td className="px-3 text-right">{can('treasury.write') && chosen && <Button size="sm" onClick={() => reconcile(m.id, kind, Number(chosen))}>Rapprocher{sug && String(sug.target_id) === chosen ? ' (suggéré)' : ''}</Button>}</td></tr>
+                      <td className="px-3 text-right">{can('treasury.write') && chosen && <Button size="sm" onClick={() => { const [kind, id] = chosen.split(':'); reconcile(m.id, kind as 'receipt' | 'payment', Number(id)); }}>Rapprocher{suggested && suggested === chosen ? ' (suggéré)' : ''}</Button>}</td></tr>
                   );
                 })}</tbody>
               </table></div>

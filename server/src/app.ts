@@ -18,6 +18,7 @@ import { deletion } from './routes/deletion.js';
 import { school } from './routes/school.js';
 import { etats } from './routes/etats.js';
 import { risks } from './routes/risks.js';
+import { store } from './routes/store.js';
 
 import { createClubWithAdmin } from './lib/club.js';
 import { setup } from './routes/setup.js';
@@ -47,7 +48,7 @@ export function createApp() {
   });
   app.use('/api', authenticate, scopeGuard);
 
-  app.use('/api', setup, core, finance, pilotage, activites, matchsheets, archives, deletion, school, etats, risks, reports, imports);
+  app.use('/api', setup, core, finance, pilotage, activites, matchsheets, archives, deletion, school, store, etats, risks, reports, imports);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Ressource API introuvable.')));
 
   // Interface (build Vite)

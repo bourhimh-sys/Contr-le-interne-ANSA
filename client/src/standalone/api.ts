@@ -16,6 +16,7 @@ import { deletion } from '../../../server/src/routes/deletion';
 import { school } from '../../../server/src/routes/school';
 import { etats } from '../../../server/src/routes/etats';
 import { risks } from '../../../server/src/routes/risks';
+import { store } from '../../../server/src/routes/store';
 import './platform';
 import { one, q } from './db';
 import { saveSnapshot } from './boot';
@@ -50,7 +51,7 @@ attachments.get('/attachments/:id', requirePerm('dashboard.read'), ah(async (req
 
 const app = Router();
 app.use(authenticate, scopeGuard);
-app.use(setup, attachments, core, finance, pilotage, activites, matchsheets, archives, deletion, school, etats, risks, reports, imports);
+app.use(setup, attachments, core, finance, pilotage, activites, matchsheets, archives, deletion, school, store, etats, risks, reports, imports);
 
 interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array | string | null }
 

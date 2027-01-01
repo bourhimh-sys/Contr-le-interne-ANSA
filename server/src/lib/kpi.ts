@@ -4,6 +4,7 @@ import {
   KpiResult, ratioPct, quotient, missing, notComputable, ok, recoveryRate, agingBuckets, dependency,
   sportRecord, monthStart, monthEnd, monthsBetween, variance, round2, addDays, todayCasablanca,
 } from './kpi-core.js';
+import { storeKpis } from './store-kpis.js';
 
 export interface Period { start: string; end: string }
 export interface Scope { clubId: number; seasonId: number; departmentId?: number | null }
@@ -81,7 +82,7 @@ export async function treasuryAt(clubId: number, asOf: string) {
       (SELECT COUNT(*) FROM bank_movements m WHERE m.account_id=a.id AND m.mv_date BETWEEN a.opening_date AND $2)::int AS movements,
       (SELECT COALESCE(SUM(m.amount_cents),0) FROM bank_movements m WHERE m.account_id=a.id AND m.mv_date BETWEEN a.opening_date AND $2)::bigint AS movements_sum,
       (SELECT COUNT(*) FROM bank_movements m WHERE m.account_id=a.id AND m.mv_date<=$2 AND m.receipt_id IS NULL AND m.payment_id IS NULL)::int AS unreconciled_movements,
-      (SELECT COUNT(*) FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id WHERE rr.account_id=a.id AND NOT r.cancelled AND rr.receipt_date<=$2 AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.receipt_id=rr.id))::int
+      (SELECT COUNT(*) FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id WHERE rr.account_id=a.id AND NOT r.cancelled AND rr.receipt_date<=$2 AND rr.kind<>'compensation' AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.receipt_id=rr.id))::int
        + (SELECT COUNT(*) FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id WHERE ep.account_id=a.id AND NOT e.cancelled AND ep.payment_date<=$2 AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.payment_id=ep.id))::int AS unreconciled_ops
     FROM bank_accounts a WHERE a.club_id=$1 AND a.active AND a.opening_date<=$2 ORDER BY a.type, a.name`, [clubId, asOf]);
   const out = accounts.map((a) => {
@@ -283,14 +284,15 @@ export async function kpiBoard(s: Scope, month: string, opts: { teamId?: number 
   const today = todayCasablanca();
   const asOf = mEnd < today ? mEnd : today;
 
-  const [fm, fc, f1, sm, sc, ym, yc, gm, gc] = await Promise.all([
+  const [fm, fc, f1, sm, sc, ym, yc, gm, gc, stm, stc] = await Promise.all([
     financialKpis(s, monthP, asOf), financialKpis(s, cumP, asOf), kpiF1(s.clubId, asOf),
     sportKpis(s.clubId, s.seasonId, monthP, opts.teamId), sportKpis(s.clubId, s.seasonId, cumP, opts.teamId),
     youthKpis(s.clubId, s.seasonId, monthP, opts.refDef), youthKpis(s.clubId, s.seasonId, cumP, opts.refDef),
     governanceKpis(s.clubId, monthP), governanceKpis(s.clubId, cumP),
+    storeKpis(s.clubId, monthP, asOf, s.departmentId), storeKpis(s.clubId, cumP, asOf, s.departmentId),
   ]);
-  const monthly: Record<string, KpiResult> = { F1: f1, ...fm, ...sm.results, ...ym.results, ...gm };
-  const cumul: Record<string, KpiResult> = { F1: f1, ...fc, F7: fm.F7, ...sc.results, ...yc.results, ...gc };
+  const monthly: Record<string, KpiResult> = { F1: f1, ...fm, ...sm.results, ...ym.results, ...gm, ...stm };
+  const cumul: Record<string, KpiResult> = { F1: f1, ...fc, F7: fm.F7, ...sc.results, ...yc.results, ...gc, ...stc };
 
   const defs = await q<any>('SELECT * FROM kpi_definitions WHERE club_id=$1 AND active ORDER BY family, code', [s.clubId]);
   const targets = await q<any>(`SELECT DISTINCT ON (kpi_code) * FROM kpi_targets WHERE club_id=$1 AND season_id=$2 AND status='approuve' ORDER BY kpi_code, approved_at DESC`, [s.clubId, s.seasonId]);

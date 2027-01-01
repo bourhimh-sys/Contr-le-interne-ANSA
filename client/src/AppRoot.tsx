@@ -36,16 +36,18 @@ const Users = lazy(() => import('./pages/Users'));
 const Audit = lazy(() => import('./pages/Audit'));
 const Corbeille = lazy(() => import('./pages/Corbeille'));
 const Risks = lazy(() => import('./pages/Risks'));
+const Store = lazy(() => import('./pages/Store'));
 
 function Guard({ perm, children }: { perm: string; children: React.ReactNode }) {
   const { can } = useApp();
   return can(perm) ? <>{children}</> : <Empty>Vous n'avez pas accès à ce module avec votre rôle.</Empty>;
 }
 
-// Accueil : les rôles de l'école de loisirs (éducateur, équipements, responsable) arrivent directement sur l'école.
+// Accueil : les rôles de l'école de loisirs (éducateur, équipements, responsable) arrivent directement sur l'école, ceux du Store sur le Store.
 function Home() {
   const { can, me } = useApp();
   if (can('school.read') && (!can('dashboard.read') || ['educateur', 'equipements', 'responsable_ecole'].includes(me?.user.role ?? ''))) return <Navigate to="/ecole" replace />;
+  if (can('store.read') && !can('dashboard.read')) return <Navigate to="/store" replace />;
   return <Guard perm="dashboard.read"><Dashboard /></Guard>;
 }
 
@@ -72,6 +74,8 @@ function Root() {
           <Route path="/risques" element={<Navigate to="/risques/tableau-de-bord" replace />} />
           <Route path="/risques/:tab" element={<Guard perm="risk.read"><Risks /></Guard>} />
           <Route path="/etats" element={<Guard perm="dashboard.read"><Etats /></Guard>} />
+          <Route path="/store" element={<Guard perm="store.read"><Store /></Guard>} />
+          <Route path="/store/:tab" element={<Guard perm="store.read"><Store /></Guard>} />
           <Route path="/ecole" element={<Guard perm="school.read"><School /></Guard>} />
           <Route path="/formation" element={<Guard perm="youth.read"><Youth /></Guard>} />
           <Route path="/gouvernance" element={<Guard perm="governance.read"><Governance /></Guard>} />

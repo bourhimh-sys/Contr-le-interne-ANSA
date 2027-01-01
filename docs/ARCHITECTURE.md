@@ -31,7 +31,7 @@ Le schéma complet et commenté est dans `server/src/db/migrations/001_schema.sq
 
 Tableau de bord · Indicateurs (KPI) · Alertes · Rapports mensuels · Budget (saisie, versions, budget/réalisé) · Recettes et créances ·
 Dépenses et dettes · Trésorerie (situation, mouvements, rapprochement, prévisionnel, comptes) · Contrats · Importation ·
-Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
+Store & gestion du stock (13 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
 
 ## 4. Rôles
 
@@ -44,6 +44,9 @@ Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Ut
 | Responsable sportif | Sport (dont notes médicales), lecture des KPI et du tableau de bord |
 | Responsable de la formation | Formation, lecture sport et KPI |
 | Responsable administratif | Contrats, gouvernance, lecture financière |
+| Responsable du Store | Module Store seul : produits, stock, achats, ventes, retours, rapports ; valide ce qu'il n'a pas préparé lui-même |
+| Magasinier (Store) | Module Store seul : consultation du stock, entrées et sorties motivées, réceptions, comptages ; ne voit aucun coût |
+| Vendeur (Store) | Module Store seul : catalogue, ventes, commandes clients, tickets ; ne voit aucun coût |
 | Auditeur | Lecture seule de tous les modules et du journal d'audit (sans données médicales) |
 
 ## 5. Règles de calcul
@@ -111,3 +114,52 @@ Tables : `match_sheet_imports` (fichier, empreinte SHA-256, lecture brute, broui
 `minutes-analysis.ts` (découpage en phrases avec page, métadonnées, décisions / actions / problèmes / risques / propositions, responsables et échéances explicites, montants, suivi, analyse des questions)
 → `routes/archives.ts` (filtre de confidentialité SQL commun à toutes les requêtes, journal d'accès, historique des éléments, liens confirmés, plan d'action, tableau de bord, recherche, export).
 Aucune route de ce module n'écrit dans les tables financières.
+
+### Store et gestion du stock (migration 013)
+
+**Réutilisé, sans double saisie** : `third_parties` (fournisseurs), `revenues` / `revenue_receipts` (ventes, retours, encaissements), `expenses` / `expense_payments` (achats, paiements),
+`bank_accounts` (caisse et banque), `attachments` (photos, factures), `alerts`, `audit_log`, utilisateurs, permissions, KPI et états PDF. Les 28 tables nouvelles portent le préfixe `store_`.
+
+| Fichier (`server/src/lib/`) | Rôle |
+|---|---|
+| `store-core.ts` | Calculs purs : CMP, FIFO, répartitions exactes, marges, seuils |
+| `store.ts` | Mouvements de stock, verrous, numérotation, séparation des responsabilités, écritures financières |
+| `store-sales.ts`, `store-purchases.ts`, `store-inventories.ts`, `store-catalog.ts` | Opérations métier |
+| `store-stats.ts`, `store-kpis.ts` | Définition unique du chiffre d'affaires, du coût et de la marge |
+| `store-views.ts`, `store-alerts.ts`, `store-reports.ts`, `store-docs.ts` | Lecture, alertes, 11 rapports PDF / Excel, ticket de caisse |
+
+Routes : `/api/store/…` (`routes/store.ts`, `store-sales.ts`, `store-purchases.ts`). Interface : `client/src/pages/Store.tsx` et `client/src/pages/store/`.
+
+**Stock.** `store_moves` est un registre valorisé, une ligne par variante et par mouvement (stock avant, stock après, motif, document, auteur). La base refuse elle-même :
+une quantité changée sans mouvement (contrôle à la validation de la transaction), une ligne du registre modifiée ou supprimée, une sortie au-delà du stock qui n'est pas « forcée » et justifiée.
+Seul l'administrateur peut forcer une sortie (10 caractères de justification au minimum).
+
+**Transactions et ventes simultanées.** Chaque opération est une transaction unique : pièce, mouvements, recette ou dépense, audit ; tout est enregistré ou rien. Les écritures du Store d'un club passent l'une après l'autre
+(verrou sur `store_settings`, puis sur les variantes dans l'ordre des identifiants). Une clé de demande évite qu'un double clic enregistre deux ventes.
+
+**Valorisation.** CMP ou FIFO au choix. Transport et autres coûts d'une commande sont répartis sur les articles et entrent dans leur coût. Une vente garde le coût du jour de la vente ; un changement de méthode ne vaut que pour l'avenir.
+
+| Indicateur | Formule |
+|---|---|
+| Chiffre d'affaires net | Ventes brutes − remises − retours et remboursements |
+| Coût des marchandises vendues | Σ quantités vendues × coût unitaire applicable − coût des produits repris |
+| Marge brute | Chiffre d'affaires net − coût des marchandises vendues |
+| Taux de marge / taux de marque | Marge ÷ coût / marge ÷ chiffre d'affaires net |
+| Résultat commercial | Marge brute − pertes − dons et échantillons ± écarts d'inventaire ± écarts entre factures et réceptions |
+| Résultat réel du Store | Résultat commercial − autres dépenses du département du Store |
+
+**Écritures dans la comptabilité du club** (`data_origin = 'store'`, non modifiables depuis Finances ni depuis la corbeille) :
+
+| Opération du Store | Écriture |
+|---|---|
+| Vente | Recette `STO-VTE-…` (catégorie « Merchandising ») et un encaissement par mode de paiement, sur son compte |
+| Retour, échange | Recette négative `STO-RET-…` ; remboursement = encaissement négatif ; avoir utilisé = compensation sans mouvement d'argent |
+| Vente annulée | Recette annulée, stock rétabli par un mouvement inverse |
+| Commande passée au fournisseur | Dépense engagée `STO-CDF-…` (catégorie « Achats de marchandises (Store) ») |
+| Facture, paiement | Dépense comptabilisée, puis paiement sur le compte choisi |
+
+La valeur du stock est suivie à part (tableau de bord, rapports, état financier) : un achat est une dépense du club à la facture, mais un coût du Store seulement à la vente.
+Le **rapprochement** compare ventes et recettes, règlements et encaissements, factures et dépenses, stock et registre.
+
+**Séparation des responsabilités** (active par défaut) : on ne valide pas sa propre commande, son propre achat direct ni son propre inventaire ; on n'annule pas et on ne rembourse pas sa propre vente.
+L'administrateur peut passer outre avec une justification, conservée dans l'opération et dans le journal d'audit.

@@ -77,6 +77,8 @@ export function variance(actual: number | null, target: number | null, mode: Var
 export function revenueStatus(r: { cancelled: boolean; due_cents: number | null; due_date: string | null; received_cents: number }, today: string): string {
   if (r.cancelled) return 'annulee';
   if (r.due_cents == null) return r.received_cents > 0 ? 'partiellement_encaissee' : 'prevue';
+  // retour du Store : recette négative, soldée quand le remboursement ou l'avoir a été utilisé (jamais « en retard »)
+  if (r.due_cents < 0) return r.received_cents <= r.due_cents ? 'encaissee' : r.received_cents < 0 ? 'partiellement_encaissee' : 'due';
   if (r.received_cents >= r.due_cents && r.due_cents > 0) return 'encaissee';
   if (r.due_date && r.due_date < today) return 'en_retard';
   if (r.received_cents > 0) return 'partiellement_encaissee';
@@ -129,7 +131,8 @@ export function agingBuckets(items: { outstanding_cents: number; due_date: strin
 }
 
 // ------------------------------------------------------------ KPI F8 : dépendance
-export function dependency(bySource: { source: string; cents: number }[]): KpiResult {
+export function dependency(all: { source: string; cents: number }[]): KpiResult {
+  const bySource = all.filter((x) => x.cents >= 0);   // une catégorie où les retours dépassent les ventes n'est pas une source de recettes
   const total = bySource.reduce((s, x) => s + x.cents, 0);
   if (bySource.length === 0) return missing('Aucune recette enregistrée sur la période.');
   if (total === 0) return notComputable('Recettes totales égales à zéro.');
