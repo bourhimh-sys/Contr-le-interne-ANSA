@@ -13,7 +13,7 @@ import { todayCasablanca } from '../lib/kpi-core.js';
 import { imageMime } from './core.js';
 import { scopeParam, zSpace, action, filterOf, opt, page, qs, refreshAlerts, requireAny, seesAllSales, seesCosts, settings, withNote, withReason, zDate, zId, zMoney, zNote, zPrice, zQty, zReason, zRef, zText } from '../lib/store-http.js';
 import { all, once, one as first, setupStore, switchValuation, type Ctx } from '../lib/store.js';
-import { CONDITIONS, DEST_KEYS, DESTINATIONS, INVENTORY_STATUS, ISSUE_CONDITIONS, ISSUE_KINDS, MOVE_TYPES, ORDER_STATUS, PO_STATUS, PRODUCT_STATUS, RETURN_MOTIVES, SALE_STATUS, SETTLEMENTS, SPACE_KINDS, STOCK_STATES, TERM_TRIGGERS, TRANSFER_STATUS, VALUATION_LABELS, VAT_RATES } from '../lib/store-core.js';
+import { CONDITIONS, DEST_KEYS, DESTINATIONS, INVENTORY_STATUS, ISSUE_CONDITIONS, ISSUE_KINDS, MOVE_TYPES, FINANCE_MODES, ORDER_STATUS, ORIGINS, PAYMENT_STATUS, PO_STATUS, PRODUCT_STATUS, RETURN_MOTIVES, SALE_STATUS, SETTLEMENTS, SPACE_KINDS, STOCK_STATES, TERM_TRIGGERS, TRANSFER_STATUS, VALUATION_LABELS, VAT_RATES } from '../lib/store-core.js';
 import * as K from '../lib/store-catalog.js';
 import * as I from '../lib/store-inventories.js';
 import * as T from '../lib/store-stats.js';
@@ -23,6 +23,9 @@ import { inventoryDetail, inventoryList, moveList, MOVE_SQL, productDetail, prod
 import { storeSalesRoutes } from './store-sales.js';
 import { storePurchaseRoutes } from './store-purchases.js';
 import { storeEquipmentRoutes } from './store-equipment.js';
+import { storeHistoryRoutes } from './store-history.js';
+import * as Z from '../lib/store-sizes.js';
+import { initialBreakdown } from '../lib/store-initial.js';
 
 export const store = Router();
 const cid = (req: any) => req.user!.club_id as number; const id = (req: any) => qs.int(req.params.id) ?? 0;
@@ -46,8 +49,8 @@ store.use(ah(async (req: any, res: any, next) => {
 store.get('/store/meta', requirePerm('store.read'), ah(async (req, res) => {
   const c = cid(req); const can = (p: any) => userCan(req, p);
   const st = await one<any>('SELECT s.*, d.name department_name, a.name cash_account_name FROM store_settings s JOIN departments d ON d.id=s.department_id JOIN bank_accounts a ON a.id=s.cash_account_id WHERE s.club_id=$1', [c]);
-  const accounts = can('settings.manage') || can('store.pay') ? await q(`SELECT id, name, type, opening_date, active FROM bank_accounts WHERE club_id=$1 AND active ORDER BY type DESC, name`, [c]) : [];
-  const labels = { move_types: MOVE_TYPES, po: PO_STATUS, order: ORDER_STATUS, sale: SALE_STATUS, motives: RETURN_MOTIVES, settlements: SETTLEMENTS, conditions: CONDITIONS, inventory: INVENTORY_STATUS, stock: STOCK_STATES, product: PRODUCT_STATUS, valuation: VALUATION_LABELS, alerts: ALERT_LABELS, destinations: DESTINATIONS, space_keys: DEST_KEYS, space_kinds: SPACE_KINDS, transfer: TRANSFER_STATUS, issue_kinds: ISSUE_KINDS, issue_conditions: ISSUE_CONDITIONS, term_triggers: TERM_TRIGGERS, vat_rates: VAT_RATES };
+  const accounts = can('settings.manage') || can('store.pay') || can('store.purchase') ? await q(`SELECT id, name, type, opening_date, active FROM bank_accounts WHERE club_id=$1 AND active ORDER BY type DESC, name`, [c]) : [];
+  const labels = { move_types: MOVE_TYPES, po: PO_STATUS, order: ORDER_STATUS, sale: SALE_STATUS, motives: RETURN_MOTIVES, settlements: SETTLEMENTS, conditions: CONDITIONS, inventory: INVENTORY_STATUS, stock: STOCK_STATES, product: PRODUCT_STATUS, valuation: VALUATION_LABELS, alerts: ALERT_LABELS, destinations: DESTINATIONS, space_keys: DEST_KEYS, space_kinds: SPACE_KINDS, transfer: TRANSFER_STATUS, origins: ORIGINS, payment_status: PAYMENT_STATUS, finance_modes: FINANCE_MODES, issue_kinds: ISSUE_KINDS, issue_conditions: ISSUE_CONDITIONS, term_triggers: TERM_TRIGGERS, vat_rates: VAT_RATES };
   if (!st) return void res.json({ initialized: false, settings: null, accounts, labels });
   const full = can('settings.manage') || can('store.manage') || can('store.finance.read');
   const pub = { store_name: st.store_name, near_min_pct: st.near_min_pct, seller_max_discount_pct: Number(st.seller_max_discount_pct), separation_duties: st.separation_duties, default_vat_rate: Number(st.default_vat_rate), allow_forced_exit: st.allow_forced_exit };
@@ -56,7 +59,7 @@ store.get('/store/meta', requirePerm('store.read'), ah(async (req, res) => {
     initialized: true, school_ready: !!(await one('SELECT 1 FROM school_settings WHERE club_id=$1', [c])),
     ...(admin ? { expense_categories: await q(`SELECT id, name FROM categories WHERE club_id=$1 AND kind='depense' ORDER BY sort, name`, [c]), departments: await q('SELECT id, name FROM departments WHERE club_id=$1 ORDER BY name', [c]) } : {}), settings: full ? { ...pub, valuation: st.valuation, department_name: st.department_name, cash_account_id: st.cash_account_id, cash_account_name: st.cash_account_name, receipt_footer: st.receipt_footer, team_category_id: st.team_category_id, team_department_id: st.team_department_id, youth_category_id: st.youth_category_id, youth_department_id: st.youth_department_id } : pub, accounts, labels,
     categories: await q('SELECT id, parent_id, name, sort, active FROM store_categories WHERE club_id=$1 ORDER BY sort, name', [c]),
-    sizes: await q('SELECT id, label, sort, active FROM store_sizes WHERE club_id=$1 ORDER BY sort, label', [c]),
+    sizes: await Z.sizeRows(pool, c),
     payment_methods: await q(`SELECT m.id, m.code, m.label, m.active, m.sort${full ? ', m.account_id, a.name account_name' : ''} FROM store_payment_methods m LEFT JOIN bank_accounts a ON a.id=m.account_id WHERE m.club_id=$1${full ? '' : ' AND m.active'} ORDER BY m.sort, m.label`, [c]),
     suppliers: full || can('store.purchase') ? await q('SELECT s.id, t.name, s.status FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1 ORDER BY t.name', [c]) : [],
     sellers: seesAllSales(req) ? await q('SELECT u.id, u.full_name name FROM users u WHERE u.club_id=$1 AND EXISTS (SELECT 1 FROM store_sales s WHERE s.seller_id=u.id) ORDER BY u.full_name', [c]) : [],
@@ -109,12 +112,14 @@ store.put('/store/categories/:id', requirePerm('store.manage'), action(category,
   const row = await first(x.c, 'UPDATE store_categories SET name=$2, sort=$3, active=$4 WHERE id=$1 RETURNING *', [b.id, d.name, d.sort ?? b.sort, d.active ?? b.active]);
   await audit(req, 'update', 'store_categories', b.id, b, row, null, x.c as any); return row;
 }));
-const size = z.object({ label: zText(30).min(1), sort: z.number().int().min(0).max(1000).optional(), active: z.boolean().optional() });
-store.post('/store/sizes', requirePerm('store.manage'), action(size, async (x, d, req) => { const row = await first(x.c, 'INSERT INTO store_sizes(club_id,label,sort) VALUES ($1,$2,$3) RETURNING *', [x.clubId, d.label, d.sort ?? 50]); await audit(req, 'create', 'store_sizes', row.id, null, row, null, x.c as any); return row; }, { status: 201 }));
-store.put('/store/sizes/:id', requirePerm('store.manage'), action(size, async (x, d, req) => {
-  const b = await first(x.c, 'SELECT * FROM store_sizes WHERE id=$1 AND club_id=$2 FOR UPDATE', [req.params.id, x.clubId]); if (!b) throw new HttpError(404, 'Taille introuvable.');
-  const row = await first(x.c, 'UPDATE store_sizes SET label=$2, sort=$3, active=$4 WHERE id=$1 RETURNING *', [b.id, d.label, d.sort ?? b.sort, d.active ?? b.active]); await audit(req, 'update', 'store_sizes', b.id, b, row, null, x.c as any); return row;
-}));
+// tailles : liste libre, sans limite de nombre ; l'ordre, la famille et les catégories servent à l'affichage et à la saisie
+const zLabel = zText(30).min(1, 'Nom de la taille obligatoire'); const size = z.object({ label: zLabel, family: opt(zText(60)), sort: z.number().int().min(0).max(1000000).optional(), active: z.boolean().optional() });
+store.post('/store/sizes', requirePerm('store.manage'), action(size.extend({ category_id: opt(zId) }), (x, d) => Z.createSize(x, d), { status: 201 }));
+store.post('/store/sizes/batch', requirePerm('store.manage'), action(z.object({ labels: z.array(zText(30)).min(1).max(500), family: opt(zText(60)) }), (x, d) => Z.createSizes(x, d), { status: 201 }));
+store.put('/store/sizes/order', requirePerm('store.manage'), action(z.object({ ids: z.array(zId) }), async (x, d) => { await Z.orderSizes(x, d.ids); return { ok: true }; }));
+store.put('/store/sizes/:id', requirePerm('store.manage'), action(size, (x, d, req) => Z.updateSize(x, req.params.id, d)));
+store.post('/store/sizes/:id/delete', requirePerm('store.manage'), action(null, async (x, _d, req) => { await Z.deleteSize(x, req.params.id); return { ok: true }; }));
+store.put('/store/categories/:id/sizes', requirePerm('store.manage'), action(z.object({ size_ids: z.array(zId) }), async (x, d, req) => { await Z.setCategorySizes(x, req.params.id, d.size_ids); return { ok: true }; }));
 
 // ------------------------------------------------------------ Catalogue
 const threshold = opt(z.number().int().min(0).max(1000000));
@@ -133,7 +138,7 @@ store.get('/store/products', requirePerm('store.read'), ah(async (req, res) => {
   const st = await settings(req); res.json(await productList(pool, cid(req), st.near_min_pct, { q: qs.text(req.query.q), category_id: qs.int(req.query.category), supplier_id: qs.int(req.query.supplier), scope: userCan(req, 'store.manage') ? qs.text(req.query.scope) : undefined, destination: DEST_KEYS.find((k) => k === scopeParam(req)) }));
 }));
 store.get('/store/products/:id', requirePerm('store.read'), ah(async (req, res) => { const st = await settings(req); res.json(await productDetail(pool, cid(req), st.near_min_pct, id(req))); }));
-store.post('/store/products', requirePerm('store.manage'), action(product.extend({ variants: z.array(variant).max(200).optional(), client_ref: zRef }), async (x, d) =>
+store.post('/store/products', requirePerm('store.manage'), action(product.extend({ variants: z.array(variant).max(2000).optional(), client_ref: zRef }), async (x, d) =>
   (await once(x, d.client_ref, 'store_products', (n) => detail(x, n) as any, async () => { const { variants, client_ref, ...p } = d; const r = await K.createProduct(x, await keepCost(x, null, p), variants ?? []); return detail(x, r.id) as any; })).row, { status: 201, stock: true }));
 store.put('/store/products/:id', requirePerm('store.manage'), action(product, async (x, d, req) => { await K.updateProduct(x, req.params.id, await keepCost(x, req.params.id, d)); return detail(x, req.params.id); }, { stock: true }));
 store.post('/store/products/:id/variants', requirePerm('store.manage'), action(variant, async (x, d, req) => { await K.addVariant(x, req.params.id, d); return detail(x, req.params.id); }, { status: 201, stock: true }));
@@ -186,9 +191,11 @@ store.post('/store/moves', requirePerm('store.stock'), action(z.object({ variant
 
 // ------------------------------------------------------------ Inventaires
 const SEE_INV = requireAny('store.stock', 'store.manage', 'store.finance.read', 'store.validate'); const ids = z.array(zId).max(2000).optional();
-const inv = (x: Ctx, n: any) => inventoryDetail(x.c, x.clubId, n);
+/** Stock initial : chaque ligne montre les entrées des anciennes commandes, les autres entrées et les sorties connues à la date de référence. */
+const invDetail = async (db: any, c: number, n: any) => { const i = await inventoryDetail(db, c, n); if (i.kind !== 'initial') return i; const k = await initialBreakdown(db, i.id); return { ...i, files: await all(db, 'SELECT a.id, a.filename, f.added_at, u.full_name added_by_name FROM store_inventory_files f JOIN attachments a ON a.id=f.attachment_id LEFT JOIN users u ON u.id=f.added_by WHERE f.inventory_id=$1 ORDER BY f.added_at, a.id', [i.id]), lines: i.lines.map((l: any) => ({ ...l, ...k.get(l.id), id: l.id })) }; };
+const inv = (x: Ctx, n: any) => invDetail(x.c, x.clubId, n);
 store.get('/store/inventories', SEE_INV, ah(async (req, res) => { res.json(await inventoryList(pool, cid(req))); }));
-store.get('/store/inventories/:id', SEE_INV, ah(async (req, res) => { res.json(await inventoryDetail(pool, cid(req), id(req))); }));
+store.get('/store/inventories/:id', SEE_INV, ah(async (req, res) => { res.json(await invDetail(pool, cid(req), id(req))); }));
 store.post('/store/inventories', requirePerm('store.stock'), action(z.object({ kind: z.enum(['ouverture', 'physique']), label: opt(zText(120)), inventory_date: opt(zDate), scope: z.object({ space: opt(zSpace), all: z.boolean().optional(), category_ids: ids, product_ids: ids, variant_ids: ids }) }), async (x, d) => inv(x, (await I.createInventory(x, d)).id), { status: 201 }));
 store.put('/store/inventories/:id', requirePerm('store.stock'), action(z.object({ label: opt(zText(120)), inventory_date: zDate.optional() }), async (x, d, req) => { await I.updateInventory(x, req.params.id, d); return inv(x, req.params.id); }));
 store.put('/store/inventories/:id/counts', requirePerm('store.stock'), action(z.object({ rows: z.array(z.object({ variant_id: zId, counted_qty: z.number().int().min(0).max(1000000).nullable(), justification: opt(zText(300)), unit_cost_cents: opt(zMoney) })).min(1).max(2000) }), async (x, d, req) => { await I.saveCounts(x, req.params.id, d.rows); return inv(x, req.params.id); }));
@@ -243,3 +250,4 @@ store.get('/store/reports/:key', requirePerm('store.read'), ah(async (req, res) 
 storeSalesRoutes(store);
 storePurchaseRoutes(store);
 storeEquipmentRoutes(store);
+storeHistoryRoutes(store);

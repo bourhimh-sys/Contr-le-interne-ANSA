@@ -7,14 +7,14 @@ export type Valuation = 'cmp' | 'fifo';
 export const VALUATION_LABELS: Record<Valuation, string> = { cmp: 'Coût moyen pondéré (CMP)', fifo: 'Premier entré, premier sorti (FIFO)' };
 
 export type MoveType = 'ouverture' | 'reception' | 'achat' | 'retour_client' | 'reintegration' | 'inventaire_plus' | 'retour_dotation' | 'transfert_entree'
-  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur' | 'dotation' | 'transfert_sortie';
+  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur' | 'dotation' | 'transfert_sortie' | 'sortie_anterieure';
 export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' | 'sortie'; manual?: boolean }[] = [
   { value: 'reception', label: 'Réception d’une commande fournisseur', direction: 'entree' },
   { value: 'achat', label: 'Achat de marchandises', direction: 'entree' },
   { value: 'retour_client', label: 'Retour client', direction: 'entree' },
   { value: 'reintegration', label: 'Réintégration de produits', direction: 'entree', manual: true },
   { value: 'inventaire_plus', label: 'Correction d’inventaire validée (excédent)', direction: 'entree' },
-  { value: 'ouverture', label: 'Stock d’ouverture (mise en service)', direction: 'entree' },
+  { value: 'ouverture', label: 'Stock initial', direction: 'entree' },
   { value: 'retour_dotation', label: 'Équipement restitué', direction: 'entree' },
   { value: 'transfert_entree', label: 'Transfert reçu d’un autre espace', direction: 'entree' },
   { value: 'vente', label: 'Vente', direction: 'sortie' },
@@ -25,6 +25,7 @@ export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' |
   { value: 'echantillon', label: 'Échantillon promotionnel', direction: 'sortie', manual: true },
   { value: 'don', label: 'Don ou dotation', direction: 'sortie', manual: true },
   { value: 'inventaire_moins', label: 'Correction d’inventaire validée (manquant)', direction: 'sortie' },
+  { value: 'sortie_anterieure', label: 'Sorties antérieures non détaillées (stock initial)', direction: 'sortie' },
   { value: 'retour_fournisseur', label: 'Annulation de réception / retour au fournisseur', direction: 'sortie' },
 ];
 export const moveLabel = (t: string) => MOVE_TYPES.find((m) => m.value === t)?.label ?? t;
@@ -75,6 +76,10 @@ export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'S
 /** Bénéficiaires possibles dans chaque espace. */
 export const SPACE_KINDS: Record<string, string[]> = { premiere: ['joueur', 'staff', 'equipe'], jeunes: ['joueur', 'categorie', 'staff'], ecole: ['enfant', 'staff'] };
 export const ISSUE_CONDITIONS: Record<string, string> = { reutilisable: 'Réutilisable (revient en stock)', hors_usage: 'Hors d’usage', perdu: 'Perdu' };
+/** Origine d'une opération dans l'historique des achats et du stock. */
+export const ORIGINS: Record<string, string> = { temps_reel: 'Commande enregistrée en temps réel', historique: 'Commande historique importée', stock_initial: 'Stock initial', ajustement: 'Ajustement d’inventaire' };
+export const PAYMENT_STATUS: Record<string, string> = { inconnu: 'Inconnu', non_paye: 'Non payée', partiel: 'Payée en partie', paye: 'Payée' };
+export const FINANCE_MODES: Record<string, string> = { creer: 'Enregistrer la dépense à la validation', existante: 'Déjà enregistrée dans les dépenses du club', aucune: 'Hors comptabilité suivie ici (historique seul)' };
 export const TERM_TRIGGERS: Record<string, string> = { commande: 'À la commande', livraison: 'À la livraison', date: 'À une date fixe' };
 export const VAT_RATES = [0, 7, 10, 14, 20];
 

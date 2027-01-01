@@ -79,6 +79,15 @@ async function checkVariant(x: Ctx, productId: number, d: VariantIn, id: number 
   if (await one(x.c, `SELECT 1 FROM store_variants WHERE product_id=$1 AND COALESCE(size_id,0)=$2 AND lower(color)=lower($3) AND lower(model)=lower($4) AND id<>$5 AND space=$6`, [productId, d.size_id ?? 0, clean(d.color) ?? '', clean(d.model) ?? '', id ?? 0, d.space ?? 'store'])) throw new HttpError(409, 'Cette combinaison taille / couleur / modèle existe déjà pour ce produit.');
   await assertFreeBarcode(x, clean(d.barcode), { variantId: id });
 }
+/** Article d'un espace (produit, taille, couleur, modèle) : retrouvé, ou créé à zéro. Sert aux anciennes commandes et au stock initial. */
+export interface ArticleRef { product_id: number; size_id?: number | null; color?: string | null; model?: string | null; space: Destination }
+export async function ensureVariant(x: Ctx, a: ArticleRef): Promise<number> {
+  const p = await lockProduct(x, a.product_id); if (p.archived_at) throw new HttpError(409, `« ${p.name} » est archivé : restaurez-le d’abord.`);
+  const same = await one(x.c, 'SELECT id FROM store_variants WHERE product_id=$1 AND COALESCE(size_id,0)=$2 AND lower(color)=lower($3) AND lower(model)=lower($4) ORDER BY (space=$5) DESC, id LIMIT 1', [p.id, a.size_id ?? 0, clean(a.color) ?? '', clean(a.model) ?? '', a.space]);
+  if (same) return variantIn(x, same.id, a.space);
+  if (a.space === 'store' && !p.sale_price_cents) throw new HttpError(409, `« ${p.name} » n’a pas de prix de vente : indiquez-le sur sa fiche avant de le placer dans le Store des fans.`);
+  return (await addVariant(x, p.id, { size_id: a.size_id ?? null, color: a.color, model: a.model, space: a.space })).id;
+}
 async function insertVariant(x: Ctx, productId: number, d: VariantIn) {
   await checkVariant(x, productId, d, null);
   return (await one(x.c, 'INSERT INTO store_variants(club_id,product_id,size_id,color,model,barcode,sale_price_cents,min_stock,max_stock,active,space) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *',

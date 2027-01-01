@@ -10,7 +10,7 @@
 // Le stock n'augmente qu'à la VALIDATION d'une réception, jamais à la commande ni à la facture.
 import { HttpError, assertCanEditValidated, assertPeriodOpen, audit } from './http.js';
 import { allocate, DESTINATIONS, lineNet, orderTotals, partOf, type Destination, type PartLine, type Term } from './store-core.js';
-import { all, applyMove, assertPast, assertSeparation, lockVariants, madTxt, nextNo, one, siblingIn, usableAccount, variantIn, variantName, type Ctx } from './store.js';
+import { all, applyMove, assertPast, assertSeparation, fallbackCost, lockVariants, madTxt, nextNo, one, siblingIn, usableAccount, variantIn, variantName, type Ctx } from './store.js';
 
 // ------------------------------------------------------------ Fournisseurs (fiche du Store + tiers du club)
 export interface SupplierIn {
@@ -82,7 +82,7 @@ async function checkPo(x: Ctx, d: PoIn) {
 }
 const insertPoLines = async (x: Ctx, id: number, lines: PoIn['lines']) => { for (const l of lines) await x.c.query('INSERT INTO store_purchase_order_lines(order_id,variant_id,qty,unit_cost_cents,expected_date,discount_cents) VALUES ($1,$2,$3,$4,$5,$6)', [id, l.variant_id, l.qty, l.unit_cost_cents, l.expected_date ?? null, l.discount_cents ?? 0]); };
 export async function savePo(x: Ctx, id: any | null, d: PoIn) {
-  const before = id == null ? null : await lockPo(x, id, ['brouillon'], 'modifiée (seul un brouillon est modifiable)');
+  const before = id == null ? null : await lockPo(x, id, ['brouillon'], 'modifiée (seul un brouillon est modifiable)'); notHistoric(before);
   const { date, expected, lines } = await checkPo(x, d);
   const vals = [d.supplier_id, date, expected, d.shipping_cents ?? 0, d.other_cents ?? 0, d.other_label?.trim() || null, d.notes?.trim() || null, d.vat_rate ?? 0];
   const o = before
@@ -108,6 +108,8 @@ export async function detachFromPo(x: Ctx, id: any, attachmentId: any) {
   const o = await lockPo(x, id, null, ''); const a = await one(x.c, 'DELETE FROM store_po_files f USING attachments a WHERE a.id=f.attachment_id AND f.order_id=$1 AND f.attachment_id=$2 RETURNING a.filename', [o.id, attachmentId]);
   if (!a) throw new HttpError(404, 'Pièce jointe introuvable.'); await audit(x.req, 'piece_jointe', 'store_purchase_orders', o.id, { numero: o.number, piece: a.filename }, { retiree: a.filename }, null, x.c as any);
 }
+/** Une ancienne commande se modifie par son propre formulaire (quantités déjà reçues, références d'origine). */
+function notHistoric(o: any) { if (o?.origin === 'historique' && ['brouillon', 'en_attente', 'validee'].includes(o.status)) throw new HttpError(409, 'Commande historique : modifiez-la depuis « Historique et stock initial ».'); }
 const setPo = (x: Ctx, id: number, sql: string, p: any[]) => x.c.query(`UPDATE store_purchase_orders SET ${sql} WHERE id=$1`, [id, ...p]);
 const logPo = (x: Ctx, o: any, action: string, status: string, reason: string | null, extra: any = {}) => audit(x.req, action, 'store_purchase_orders', o.id, { numero: o.number, statut: o.status }, { statut: status, ...extra }, reason, x.c as any);
 
@@ -125,14 +127,14 @@ export async function rejectPo(x: Ctx, id: any, reason: string) {
   await setPo(x, o.id, `status='brouillon', validated_by=NULL, validated_at=NULL, validation_note=$2`, [`Renvoyée : ${reason}`]); await logPo(x, o, 'rejet', 'brouillon', reason);
 }
 /** Commande passée au fournisseur : le club est engagé, la dépense apparaît aussitôt dans les engagements. */
-export async function placePo(x: Ctx, id: any, date = x.today) {
+export async function placePo(x: Ctx, id: any, date = x.today, commit = true) {
   const o = await lockPo(x, id, ['validee'], 'passée au fournisseur');
   assertPast(x, date, 'La date d’envoi'); if (date < o.order_date) throw new HttpError(400, 'La commande ne peut pas être passée avant sa date de création.');
   await assertPeriodOpen(x.clubId, date, x.c as any);
   const t = totalsOf(o, await poLines(x, o.id));
   const approver = o.validated_by ? (await one(x.c, 'SELECT full_name FROM users WHERE id=$1', [o.validated_by]))?.full_name : null;
-  for (const p of t.parts) if (p.ttc > 0) await createCommitment(x, o, p.destination, p.ttc, date, approver);
-  await setPo(x, o.id, `status='commandee', ordered_by=$2, ordered_at=now(), ordered_on=$3`, [x.userId, date]); await logPo(x, o, 'commande', 'commandee', null, { engagement: t.ttc, repartition: Object.fromEntries(t.parts.map((p) => [DESTINATIONS[p.destination], p.ttc])) });
+  if (commit) for (const p of t.parts) if (p.ttc > 0) await createCommitment(x, o, p.destination, p.ttc, date, approver);
+  await setPo(x, o.id, `status='commandee', ordered_by=$2, ordered_at=now(), ordered_on=$3`, [x.userId, date]); await logPo(x, o, 'commande', 'commandee', null, { engagement: commit ? t.ttc : 0, repartition: Object.fromEntries(t.parts.map((p) => [DESTINATIONS[p.destination], p.ttc])) });
 }
 /** Catégorie et service de la dépense selon la destination des articles. */
 export async function accountsOf(x: Ctx, d: Destination): Promise<{ category_id: number; department_id: number | null }> {
@@ -203,7 +205,7 @@ const invoicedValue = async (x: Ctx, poId: number, d: Destination) => (await one
  * engagés non plus. Une taille déjà reçue (ou en contrôle) ne descend pas sous la quantité reçue.
  */
 export async function resizePo(x: Ctx, id: any, rows: { variant_id: number; space?: Destination | null; qty: number }[]) {
-  const o = await lockPo(x, id, ['brouillon', 'en_attente', 'validee', 'commandee', 'partielle'], 'répartie par taille');
+  const o = await lockPo(x, id, ['brouillon', 'en_attente', 'validee', 'commandee', 'partielle'], 'répartie par taille'); notHistoric(o);
   const input: { variant_id: number; qty: number }[] = []; for (const r of rows) { const v = !r.space ? r.variant_id : r.qty > 0 ? await variantIn(x, r.variant_id, r.space) : (await siblingIn(x, r.variant_id, r.space))?.id; if (v) input.push({ variant_id: v, qty: r.qty }); }
   rows = input;
   const old = await poLines(x, o.id); const done = await accepted(x, o.id); const want = new Map(rows.map((r) => [r.variant_id, r.qty]));
@@ -294,20 +296,34 @@ export async function validateReception(x: Ctx, id: any, note?: string | null) {
   const qty = lines.map((l) => l.qty_received - l.qty_refused);
   // montant net de remise : des réceptions partielles successives retombent exactement sur le montant de la ligne
   const ordered = o ? new Map((await poLines(x, o.id)).map((l) => [l.id, l])) : null; const before = o ? await accepted(x, o.id, true) : null;
-  const goods = lines.map((l, i) => { const ol = ordered?.get(l.order_line_id); return ol ? partOf(lineNet(ol as any), before!.get(ol.id) ?? 0, qty[i], ol.qty) : qty[i] * l.unit_cost_cents; });
+  const vs = await lockVariants(x, lines.map((l) => l.variant_id)); const byDest = new Map<Destination, number>();
+  const goods = lines.map((l, i) => { const ol = ordered?.get(l.order_line_id); return ol?.cost_unknown ? qty[i] * fallbackCost(vs.get(l.variant_id)) : ol ? partOf(lineNet(ol as any), before!.get(ol.id) ?? 0, qty[i], ol.qty) : qty[i] * l.unit_cost_cents; });
   const nothing = !qty.some((n) => n > 0); if (nothing && r.extra_cost_cents) throw new HttpError(400, 'Toute la livraison est refusée : aucun frais ne peut être incorporé au stock.');
   const shares = nothing ? qty.map(() => 0) : await extraCosts(x, o ?? { vat_rate: 0 }, lines, goods, r.extra_cost_cents ?? (o ? null : 0)); const extra = shares.reduce((a, b) => a + b, 0);
-  const vs = await lockVariants(x, lines.map((l) => l.variant_id)); const byDest = new Map<Destination, number>();
+  const counted: string[] = []; let entered = 0;
   for (const [i, l] of lines.entries()) {
     if (!qty[i]) { await x.c.query('UPDATE store_reception_lines SET cost_cents=0 WHERE id=$1', [l.id]); continue; }
     const cost = goods[i] + shares[i]; const v = vs.get(l.variant_id)!; byDest.set(v.destination, (byDest.get(v.destination) ?? 0) + cost);
+    // ancienne commande : ce qu'un comptage physique postérieur a déjà constaté n'entre pas une seconde fois en stock
+    const ref = o?.origin === 'historique' ? await countedSince(x, l.variant_id, r.reception_date) : null;
+    if (ref) { await x.c.query('UPDATE store_reception_lines SET cost_cents=$2, counted_ref=$3 WHERE id=$1', [l.id, cost, ref]); counted.push(`${qty[i]} × ${variantName(v)} (${ref})`); continue; }
+    if (o?.origin === 'historique') await assertNotBeingCounted(x, v, r.reception_date); entered += qty[i];
     const mv = await applyMove(x, { variantId: l.variant_id, type: o ? 'reception' : 'achat', qty: qty[i], cost, date: r.reception_date, reason: o ? `Réception ${r.number} de la commande ${o.number}` : `Achat direct ${r.number}`, doc: { type: 'reception', id: r.id, ref: r.number } });
     await x.c.query('UPDATE store_reception_lines SET cost_cents=$2, move_id=$3 WHERE id=$1', [l.id, cost, mv.id]);
   }
   await x.c.query(`UPDATE store_receptions SET status='validee', extra_cost_cents=$2, validated_by=$3, validated_at=now(), validated_on=$4, validation_note=$5 WHERE id=$1`, [r.id, extra, x.userId, x.today, note?.trim() || null]);
   if (o) await refreshPoStatus(x, o.id);
   else if (qty.some((n) => n > 0)) await bookInvoice(x, { supplierId: r.supplier_id, receptionId: r.id, orderId: null, invoice_no: r.invoice_no, invoice_date: r.invoice_date, due_date: r.due_date, parts: [...byDest].map(([destination, amount]) => ({ destination, amount })), attachment_id: r.attachment_id, ref: r.number, label: `Achat direct ${r.number}` });
-  await audit(x.req, 'validation', 'store_receptions', r.id, { numero: r.number, statut: 'en_controle' }, { statut: 'validee', entrees: qty.reduce((a, b) => a + b, 0), valeur: goods.reduce((a, b) => a + b, 0) + extra, exception }, note ?? null, x.c as any);
+  await audit(x.req, 'validation', 'store_receptions', r.id, { numero: r.number, statut: 'en_controle' }, { statut: 'validee', recues: qty.reduce((a, b) => a + b, 0), entrees: entered, ...(counted.length ? { deja_comptees: counted } : {}), valeur: goods.reduce((a, b) => a + b, 0) + extra, exception }, note ?? null, x.c as any);
+}
+/** Comptage physique validé (inventaire, stock initial) à cette date ou après : il comprend déjà les marchandises reçues avant lui. */
+export async function countedSince(x: Ctx, variantId: number, date: string): Promise<string | null> {
+  const i = await one(x.c, `SELECT i.number FROM store_inventory_lines l JOIN store_inventories i ON i.id=l.inventory_id WHERE l.variant_id=$1 AND i.status='valide' AND l.counted_qty IS NOT NULL AND i.inventory_date>=$2 ORDER BY i.inventory_date, i.id LIMIT 1`, [variantId, date]);
+  return i?.number ?? (await one(x.c, `SELECT COALESCE(doc_ref, number) ref FROM store_moves WHERE variant_id=$1 AND type='ouverture' AND move_date>=$2 ORDER BY id LIMIT 1`, [variantId, date]))?.ref ?? null;
+}
+async function assertNotBeingCounted(x: Ctx, v: any, date: string) {
+  const i = await one(x.c, `SELECT i.number FROM store_inventory_lines l JOIN store_inventories i ON i.id=l.inventory_id WHERE l.variant_id=$1 AND i.kind<>'initial' AND i.status IN ('en_cours','a_valider') AND l.counted_qty IS NOT NULL AND i.inventory_date>=$2 LIMIT 1`, [v.id, date]);
+  if (i) throw new HttpError(409, `« ${variantName(v)} » est en cours d’inventaire (${i.number}) : validez ou annulez cet inventaire avant la commande historique, sinon ses quantités seraient comptées deux fois.`);
 }
 async function refreshPoStatus(x: Ctx, poId: number) {
   const lines = await poLines(x, poId); const done = await accepted(x, poId, true);
@@ -324,8 +340,10 @@ export async function cancelReception(x: Ctx, id: any, d: { reason: string; note
     if (o?.closed_reason) throw new HttpError(409, 'La commande a été soldée : cette réception ne peut plus être annulée. Enregistrez une sortie de stock si des produits sont rendus.');
     const inv = await one(x.c, 'SELECT id, invoice_no FROM store_purchase_invoices WHERE reception_id=$1 AND cancelled_at IS NULL', [r.id]);
     if (inv) await cancelInvoice(x, inv.id, `Réception ${r.number} annulée : ${d.reason}`);
-    for (const l of await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 AND qty_received>qty_refused AND cost_cents IS NOT NULL ORDER BY id', [r.id]))
-      await applyMove(x, { variantId: l.variant_id, type: 'retour_fournisseur', qty: l.qty_received - l.qty_refused, cost: l.cost_cents, layerMoveId: l.move_id, reason: `Annulation de la réception ${r.number} : ${d.reason}`, doc: { type: 'reception', id: r.id, ref: r.number }, force: d.note });
+    for (const l of await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 AND qty_received>qty_refused AND move_id IS NOT NULL ORDER BY id', [r.id])) {
+      if (o?.origin === 'historique' && (await countedSince(x, l.variant_id, r.reception_date))) continue;   // le comptage fait ensuite reste la référence du stock
+      await applyMove(x, { variantId: l.variant_id, type: 'retour_fournisseur', qty: l.qty_received - l.qty_refused, cost: l.cost_cents, layerMoveId: l.move_id, ...(o?.origin === 'historique' ? { date: r.reception_date } : {}), reason: `Annulation de la réception ${r.number} : ${d.reason}`, doc: { type: 'reception', id: r.id, ref: r.number }, force: d.note });
+    }
   }
   await x.c.query(`UPDATE store_receptions SET status='annulee', cancelled_by=$2, cancelled_at=now(), cancel_reason=$3 WHERE id=$1`, [r.id, x.userId, d.reason]);
   if (r.order_id && r.status === 'validee') await refreshPoStatus(x, r.order_id);
@@ -379,6 +397,7 @@ export interface InvoiceIn { supplier_id?: number | null; invoice_no: string; in
 /** Facture d'une commande : l'engagement devient une dépense facturée ; s'il reste à facturer, un nouvel engagement porte le solde. */
 export async function addInvoice(x: Ctx, poId: any, d: InvoiceIn) {
   const o = await lockPo(x, poId, ['commandee', 'partielle', 'receptionnee'], 'facturée');
+  const linked = o.origin === 'historique' ? await one(x.c, `SELECT e.reference FROM store_po_history h JOIN expenses e ON e.id=h.expense_id WHERE h.order_id=$1`, [o.id]) : null; if (linked) throw new HttpError(409, `L’achat est déjà dans la dépense ${linked.reference} : une facture ici le compterait deux fois.`);
   const s = await supplierOf(x, d.supplier_id ?? o.supplier_id);   // le transport peut être facturé par un autre fournisseur
   assertPast(x, d.invoice_date, 'La date de la facture'); await assertPeriodOpen(x.clubId, d.invoice_date, x.c as any);
   const due = d.due_date ?? addDays(d.invoice_date, s.payment_days ?? 0); if (due < d.invoice_date) throw new HttpError(400, 'L’échéance est antérieure à la facture.');
@@ -432,14 +451,16 @@ export async function cancelInvoice(x: Ctx, id: any, reason: string) {
 }
 
 // ------------------------------------------------------------ Versements au fournisseur
-export interface PayIn { payment_date?: string | null; amount_cents: number; account_id: number; method?: string | null }
+export interface PayIn { payment_date?: string | null; amount_cents: number; account_id: number; method?: string | null; historical?: boolean }
 /**
  * UN versement (un virement, un chèque) réparti entre les dépenses qu'il règle. `steps` : groupes soldés l'un après l'autre ;
  * à l'intérieur d'un groupe (les destinations d'une même facture), la répartition est proportionnelle au reste dû.
  */
 async function payGroups(x: Ctx, steps: any[][], d: PayIn, entity: [string, number]) {
   const date = d.payment_date ?? x.today; assertPast(x, date, 'La date du paiement'); await assertPeriodOpen(x.clubId, date, x.c as any);
-  const a = await usableAccount(x, d.account_id, date); const plan: { e: any; amount: number }[] = []; let left = d.amount_cents; let rest = 0;
+  // paiement d'une ancienne commande antérieur à l'ouverture du compte : il solde la dépense, déjà comprise dans le solde d'ouverture
+  const old = d.historical ? await one(x.c, 'SELECT id, name, type FROM bank_accounts WHERE id=$1 AND club_id=$2 AND opening_date>$3', [d.account_id, x.clubId, date]) : null;
+  const a = old ?? (await usableAccount(x, d.account_id, date)); const plan: { e: any; amount: number }[] = []; let left = d.amount_cents; let rest = 0;
   for (const g of steps) {
     const due: number[] = []; for (const e of g) { if (e.cancelled) throw new HttpError(409, 'Cette dépense est annulée.'); due.push(Math.max(0, (e.invoiced_cents ?? e.committed_cents) - (await paidOn(x, e.id)))); }
     const sum = due.reduce((p, n) => p + n, 0); rest += sum; const take = Math.min(left, sum); left -= take;

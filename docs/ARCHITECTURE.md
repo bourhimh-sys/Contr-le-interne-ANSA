@@ -31,7 +31,7 @@ Le schéma complet et commenté est dans `server/src/db/migrations/001_schema.sq
 
 Tableau de bord · Indicateurs (KPI) · Alertes · Rapports mensuels · Budget (saisie, versions, budget/réalisé) · Recettes et créances ·
 Dépenses et dettes · Trésorerie (situation, mouvements, rapprochement, prévisionnel, comptes) · Contrats · Importation ·
-Store & gestion du stock (16 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
+Store & gestion du stock (18 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
 
 ## 4. Rôles
 
@@ -201,3 +201,13 @@ Une commande fournisseur peut servir trois **destinations**. La destination est 
 - **Commandes annulées** (`store-orders-delete.ts`) : suppression réservée au statut « Annulée » et au droit `store.validate`, par la corbeille du club, restaurable par l'administrateur. Une réception, une facture ou une dépense liée bloque la suppression ; la commande s'archive (`archived_at`).
 - **Lignes de commande** : montant = quantité × prix − remise (`lineNet`). Des réceptions partielles successives retombent exactement sur le montant de la ligne.
 - **Renommage** : `store_product_names` garde les anciens noms et références, pris en compte par la recherche.
+
+### Tailles libres, anciennes commandes et stock initial (migration 016)
+
+- **Tailles** (`store-sizes.ts`) : liste du club, sans limite, classée par famille libre et ordonnée. `store_category_sizes` associe des tailles à une catégorie pour les proposer en premier ; ce n'est jamais une interdiction. Une taille est un identifiant : la renommer ou la désactiver ne touche aucun mouvement. Une taille utilisée ne se supprime pas.
+- **Anciennes commandes** (`store-history.ts`) : commandes fournisseurs ordinaires, `origin = 'historique'`, numérotées `CDH-…`, complétées par `store_po_history`. Brouillon → à valider → validée. `validateHistoric` déroule en une transaction, aux dates réelles : commande, réception des quantités reçues, facture, paiement. Un mois clôturé refuse l'ensemble.
+- **Stock initial** (`store-initial.ts`) : inventaire de nature `initial`, numéroté `STI-…`, avec une date de référence. Écart = compté − quantité connue du registre à cette date. Écart positif : mouvement `ouverture` ; négatif : `sortie_anterieure`, sans effet sur les pertes ni sur le résultat.
+- **Pas de double comptage du stock** : `countedSince` cherche un comptage validé à la date de réception ou après. S'il existe, la réception historique est enregistrée sans mouvement (`counted_ref`). L'ordre de saisie des anciennes commandes et du comptage n'a donc pas d'importance.
+- **Pas de double comptage des dépenses** : `finance` vaut `creer`, `existante` (rattachée à une dépense déjà saisie) ou `aucune`. Une dépense semblable (même tiers, même montant, 92 jours) est signalée avant toute création. Un paiement antérieur à l'ouverture du compte solde la dépense sans modifier la trésorerie.
+- **Import Excel** (`store-import.ts`) : modèle, lecture, contrôle refait à chaque consultation, puis création de brouillons seulement. Doublons : numéro d'origine, facture, ou contenu identique lorsque les références manquent.
+- **Correction** : annuler la réception ou la facture (contre-mouvement tracé), puis ressaisir. Aucun mouvement n'est modifié.

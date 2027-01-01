@@ -11,6 +11,7 @@ import { action, opt, page, qs, requireAny, settings, withNote, withReason, zDat
 import { once, one as first, type Ctx } from '../lib/store.js';
 import { executeDeletion } from '../lib/deletion.js';
 import * as P from '../lib/store-purchases.js';
+import { submitHistoric, validateHistoric } from '../lib/store-history.js';
 import { invoiceRows, poDetail, poList, receptionRows, supplierRows } from '../lib/store-views.js';
 import { supplierStats } from '../lib/store-stats.js';
 import { purchaseOrderPdf } from '../lib/store-docs.js';
@@ -68,11 +69,11 @@ export function storePurchaseRoutes(r: Router) {
   // ------------------------------------------------------------ Commandes fournisseurs
   r.get('/store/purchase-orders', READ_STOCK, ah(async (req, res) => {
     // le magasinier ne voit que les commandes passées aux fournisseurs (à recevoir ou déjà reçues), sans aucun montant
-    res.json(await poList(pool, cid(req), { status: qs.text(req.query.status), supplier_id: qs.int(req.query.supplier), q: qs.text(req.query.q), today: todayCasablanca(), placed: stockOnly(req), space: qs.text(req.query.space) }, page(req)));
+    res.json(await poList(pool, cid(req), { status: qs.text(req.query.status), origin: qs.text(req.query.origin), supplier_id: qs.int(req.query.supplier), q: qs.text(req.query.q), today: todayCasablanca(), placed: stockOnly(req), space: qs.text(req.query.space) }, page(req)));
   }));
   r.get('/store/purchase-orders/:id', READ_STOCK, ah(async (req, res) => {
     const o = await poDetail(pool, cid(req), qs.int(req.params.id) ?? 0); if (!stockOnly(req)) return void res.json(o);
-    if (!['commandee', 'partielle', 'receptionnee'].includes(o.status)) throw new HttpError(404, 'Commande fournisseur introuvable.'); res.json({ ...o, paid_cents: undefined });
+    if (!['commandee', 'partielle', 'receptionnee'].includes(o.status)) throw new HttpError(404, 'Commande fournisseur introuvable.'); res.json({ ...o, paid_cents: undefined, history: undefined });
   }));
   r.post('/store/purchase-orders', requirePerm('store.purchase'), action(poSchema, async (x, d) => {
     const load = (id: number) => poDetail(x.c, x.clubId, id);
@@ -80,8 +81,10 @@ export function storePurchaseRoutes(r: Router) {
   }, { status: 201, stock: true }));
   r.put('/store/purchase-orders/:id', requirePerm('store.purchase'), action(poSchema, async (x, d, req) => { const o = await P.savePo(x, req.params.id, d); if (d.submit) await P.submitPo(x, o.id); return poDetail(x.c, x.clubId, o.id); }, { stock: true }));
   const step = (path: string, perm: any, schema: any, fn: (x: Ctx, id: any, d: any) => Promise<any>) => r.post(`/store/purchase-orders/:id/${path}`, requirePerm(perm), action<any>(schema, async (x, d, req) => { await fn(x, req.params.id, d); return poDetail(x.c, x.clubId, req.params.id); }, { stock: true }));
-  step('submit', 'store.purchase', null, (x, id) => P.submitPo(x, id));
-  step('validate', 'store.validate', withNote, (x, id, d) => P.validatePo(x, id, d.note));
+  // une ancienne commande suit les mêmes étapes ; sa validation intègre en plus ce qui a déjà été reçu, facturé et payé
+  const historic = async (x: Ctx, id: any) => (await first(x.c, 'SELECT origin FROM store_purchase_orders WHERE id=$1 AND club_id=$2', [id, x.clubId]))?.origin === 'historique';
+  step('submit', 'store.purchase', null, async (x, id) => ((await historic(x, id)) ? submitHistoric(x, id) : P.submitPo(x, id)));
+  step('validate', 'store.validate', z.object({ note: zNote, confirm_expense: z.boolean().optional() }), async (x, id, d) => ((await historic(x, id)) ? validateHistoric(x, id, d) : P.validatePo(x, id, d.note)));
   step('reject', 'store.validate', withReason, (x, id, d) => P.rejectPo(x, id, d.reason));
   step('order', 'store.purchase', z.object({ date: opt(zDate) }), (x, id, d) => P.placePo(x, id, d.date ?? undefined));
   step('cancel', 'store.purchase', withReason, (x, id, d) => P.cancelPo(x, id, d.reason));
@@ -139,14 +142,15 @@ export function storePurchaseRoutes(r: Router) {
   // ------------------------------------------------------------ Justificatifs (factures, bons de livraison)
   const TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
   const kind = (b: Buffer) => (b.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : null);
-  r.post('/store/attachments', requirePerm('store.purchase'), upload.single('file') as any, ah(async (req: any, res) => {
+  r.post('/store/attachments', requireAny('store.purchase', 'store.stock'), upload.single('file') as any, ah(async (req: any, res) => {
     const f = req.file; if (!f) throw new HttpError(400, 'Aucun fichier reçu.'); const mime = kind(f.buffer); if (!mime || !TYPES.has(mime)) throw new HttpError(400, 'Type de fichier non autorisé (PDF, JPEG ou PNG).');
     const { storage_name, ...a } = await storeAttachment({ query: async (sql, p) => ({ rows: await q(sql, p) }) }, cid(req), req.user.id, f.buffer, f.originalname, mime);
     await audit(req, 'create', 'attachments', a.id, null, a, 'Justificatif du Store'); res.status(201).json(a);
   }));
-  r.get('/store/attachments/:id', READ, ah(async (req, res) => {
-    const a = await one<any>(`SELECT * FROM attachments a WHERE a.id=$1 AND a.club_id=$2 AND (a.uploaded_by=$3 OR EXISTS (SELECT 1 FROM store_purchase_invoices f WHERE f.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_receptions x WHERE x.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_po_files x WHERE x.attachment_id=a.id))`, [qs.int(req.params.id) ?? 0, cid(req), req.user!.id]);
-    if (!a) throw new HttpError(404, 'Pièce introuvable.');
+  r.get('/store/attachments/:id', READ_STOCK, ah(async (req, res) => {
+    const a = await one<any>(`SELECT * FROM attachments a WHERE a.id=$1 AND a.club_id=$2 AND (a.uploaded_by=$3 OR EXISTS (SELECT 1 FROM store_purchase_invoices f WHERE f.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_receptions x WHERE x.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_po_files x WHERE x.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_inventory_files x WHERE x.attachment_id=a.id))`, [qs.int(req.params.id) ?? 0, cid(req), req.user!.id]);
+    // le magasinier n'ouvre que ses propres pièces et celles du stock : les factures portent des prix
+    if (!a || (stockOnly(req) && a.uploaded_by !== req.user!.id && !(await one('SELECT 1 FROM store_inventory_files WHERE attachment_id=$1', [a.id])))) throw new HttpError(404, 'Pièce introuvable.');
     res.setHeader('Content-Type', a.mime); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(a.filename)}"`); res.end(await readAttachment(a.storage_name));
   }));
 }

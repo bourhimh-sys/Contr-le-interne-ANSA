@@ -2,6 +2,7 @@
 // Le comptage ne modifie jamais le stock : seules les corrections validées par une personne habilitée créent des mouvements.
 import { HttpError, audit, userCan } from './http.js';
 import { all, applyMove, assertPast, assertSeparation, fallbackCost, lockVariants, nextNo, one, variantName, type Ctx, type MoveResult } from './store.js';
+import { validateInitial } from './store-initial.js';
 import { MOVE_TYPES, type MoveType, type Space } from './store-core.js';
 
 export interface InventoryIn { kind: 'ouverture' | 'physique'; label?: string | null; inventory_date?: string | null; scope: { space?: Space | null; all?: boolean; category_ids?: number[]; product_ids?: number[]; variant_ids?: number[] } }
@@ -23,7 +24,7 @@ export async function createInventory(x: Ctx, d: InventoryIn) {
   await audit(x.req, 'create', 'store_inventories', i.id, null, { numero: i.number, type: d.kind, date, variantes: list.length }, null, x.c as any);
   return i;
 }
-async function lockInventory(x: Ctx, id: any, allowed: string[], what: string) {
+export async function lockInventory(x: Ctx, id: any, allowed: string[], what: string) {
   const i = await one(x.c, 'SELECT * FROM store_inventories WHERE id=$1 AND club_id=$2 FOR UPDATE', [id, x.clubId]);
   if (!i) throw new HttpError(404, 'Inventaire introuvable.');
   if (!allowed.includes(i.status)) throw new HttpError(409, `Cet inventaire ne peut pas être ${what} dans son état actuel.`);
@@ -31,7 +32,7 @@ async function lockInventory(x: Ctx, id: any, allowed: string[], what: string) {
 }
 /** Saisie des quantités comptées. Le stock théorique est relevé au moment du comptage : les ventes faites ensuite ne faussent pas l'écart. */
 export async function saveCounts(x: Ctx, id: any, rows: { variant_id: number; counted_qty: number | null; justification?: string | null; unit_cost_cents?: number | null }[]) {
-  const i = await lockInventory(x, id, ['en_cours'], 'compté');
+  const i = await lockInventory(x, id, ['en_cours'], 'compté'); noInitial(i);
   const lines = new Map((await all(x.c, 'SELECT * FROM store_inventory_lines WHERE inventory_id=$1', [i.id])).map((l) => [l.variant_id, l]));
   const vs = await lockVariants(x, rows.map((r) => r.variant_id)); const changed: any[] = [];
   for (const r of rows) {
@@ -54,7 +55,7 @@ export async function submitInventory(x: Ctx, id: any, d: { allow_uncounted?: bo
   if (i.kind === 'ouverture') {
     const noCost = lines.filter((l) => l.counted_qty > 0 && l.unit_cost_cents == null).length;
     if (noCost) throw new HttpError(400, `Indiquez le coût unitaire des produits comptés (${noCost} manquant(s)) : il sert à valoriser le stock d’ouverture.`, { code: 'cout' });
-  } else {
+  } else if (i.kind === 'physique') {
     const unjustified = gaps(lines).filter((l) => !l.justification || l.justification.trim().length < 3).length;
     if (unjustified) throw new HttpError(400, `Justifiez chaque écart avant de soumettre l’inventaire (${unjustified} à justifier).`, { code: 'justification_ecart' });
   }
@@ -68,7 +69,7 @@ export async function reopenInventory(x: Ctx, id: any, reason: string) {
 }
 /** Validation : un mouvement de correction par écart (écart = stock physique − stock théorique au moment du comptage). */
 export async function validateInventory(x: Ctx, id: any, note?: string | null) {
-  const i = await lockInventory(x, id, ['a_valider'], 'validé');
+  const i = await lockInventory(x, id, ['a_valider'], 'validé'); if (i.kind === 'initial') return validateInitial(x, i, note);
   const lines = await all(x.c, 'SELECT * FROM store_inventory_lines WHERE inventory_id=$1 ORDER BY id', [i.id]);
   const mine = i.created_by === x.userId || i.submitted_by === x.userId || lines.some((l) => l.counted_by === x.userId);
   const exception = assertSeparation(x, mine ? x.userId : null, 'la personne qui a lancé ou compté l’inventaire ne peut pas le valider', note);
@@ -90,8 +91,9 @@ export async function cancelInventory(x: Ctx, id: any, reason: string) {
   await x.c.query(`UPDATE store_inventories SET status='annule', cancelled_by=$2, cancelled_at=now(), cancel_reason=$3 WHERE id=$1`, [i.id, x.userId, reason]);
   await audit(x.req, 'annulation', 'store_inventories', i.id, { statut: i.status, numero: i.number }, { statut: 'annule' }, reason, x.c as any);
 }
+const noInitial = (i: any) => { if (i.kind === 'initial') throw new HttpError(409, 'Stock initial : modifiez-le depuis « Historique et stock initial ».'); };
 export async function updateInventory(x: Ctx, id: any, d: { label?: string | null; inventory_date?: string }) {
-  const i = await lockInventory(x, id, ['en_cours', 'a_valider'], 'modifié'); const date = d.inventory_date ?? i.inventory_date; assertPast(x, date, 'La date de l’inventaire');
+  const i = await lockInventory(x, id, ['en_cours', 'a_valider'], 'modifié'); noInitial(i); const date = d.inventory_date ?? i.inventory_date; assertPast(x, date, 'La date de l’inventaire');
   await x.c.query('UPDATE store_inventories SET label=$2, inventory_date=$3 WHERE id=$1', [i.id, d.label === undefined ? i.label : d.label?.trim() || null, date]);
   await audit(x.req, 'update', 'store_inventories', i.id, { libelle: i.label, date: i.inventory_date }, { libelle: d.label, date }, null, x.c as any);
 }

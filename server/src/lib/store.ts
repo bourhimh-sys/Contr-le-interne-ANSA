@@ -126,7 +126,7 @@ export async function once<T extends { id: number }>(x: Ctx, key: string | null 
 }
 
 const DOCS = {
-  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3], dotation: ['DOT', 4], transfert: ['TRF', 4],
+  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3], commande_historique: ['CDH', 4], stock_initial: ['STI', 3], dotation: ['DOT', 4], transfert: ['TRF', 4],
 } as const;
 /** Numéro de document : PRÉFIXE-AAAA-00001, continu par club et par année, jamais réutilisé. */
 export async function nextNo(x: Ctx, kind: keyof typeof DOCS, date = x.today) {
@@ -236,7 +236,7 @@ export async function applyMove(x: Ctx, m: MoveInput): Promise<MoveResult> {
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
     [clubId, number, date, v.product_id, v.id, m.type, signed, s.qty, qty, change, value, adjust, m.reason.slice(0, 500), m.doc?.type ?? null, m.doc?.id ?? null, m.doc?.ref ?? null, !!forced, forced ?? m.force?.trim() ?? null, x.userId, x.userLabel]))!;
   // dernier coût d'entrée connu : utile pour valoriser une variante dont le stock est épuisé
-  const last = ['reception', 'achat', 'ouverture'].includes(m.type) && m.qty > 0 ? Math.round(cost / m.qty) : null;
+  const last = ['reception', 'achat', 'ouverture'].includes(m.type) && m.qty > 0 && !(m.type === 'ouverture' && !cost) ? Math.round(cost / m.qty) : null;   // stock initial sans coût connu : aucun coût de référence
   await c.query('UPDATE store_variants SET stock_qty=$2, stock_value_cents=$3, last_cost_cents=COALESCE($4, last_cost_cents) WHERE id=$1', [v.id, qty, value, last]);
   if (newLayer && st.valuation === 'fifo') await c.query('INSERT INTO store_layers(club_id,variant_id,move_id,entered_on,qty_in,qty_left,value_left_cents) VALUES ($1,$2,$3,$4,$5,$5,$6)', [clubId, v.id, mv.id, date, newLayer.qty, newLayer.value]);
   if (v.destination === 'ecole') await syncSchoolItem(x, { ...v, last_cost_cents: last ?? v.last_cost_cents }, qty > 0 ? Math.round(value / qty) : last);

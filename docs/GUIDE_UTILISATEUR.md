@@ -332,6 +332,28 @@ Une même commande peut servir les quatre espaces : chaque ligne indique le sien
 
 **Supprimer une commande annulée** : lien **Supprimer** dans la liste. Une commande liée à du stock ou à une dépense ne se supprime pas ; l'application propose de l'archiver. L'administrateur peut restaurer une commande supprimée depuis la **Corbeille**.
 
+### Gérer les tailles
+
+**Gestion des tailles** : ajoutez une ou plusieurs tailles séparées par des virgules, ou une série courante (adulte, enfant, chaussures). Les flèches changent l'ordre. **Choisir**, sous « Tailles proposées par catégorie », limite la liste proposée pour une catégorie ; les autres tailles restent accessibles. Une taille déjà utilisée se désactive, elle ne se supprime pas.
+
+### Reprendre les anciennes commandes
+
+Dans **Historique et stock initial** :
+
+1. **Importer une ancienne commande** : saisissez ce que dit le document et laissez le reste vide. Chaque ligne a son espace, sa quantité commandée et sa quantité reçue.
+2. Ou **Import Excel** : téléchargez le modèle, remplissez-le, envoyez-le. L'aperçu indique les lignes à corriger, les doublons et ce qui serait créé. Rien n'est enregistré avant votre confirmation, qui crée des brouillons.
+3. **Demander la validation**, puis une autre personne **valide**. C'est à ce moment que les quantités reçues entrent en stock et que l'achat entre dans les dépenses.
+
+**Dépense du club** : si l'achat figure déjà dans Dépenses et dettes, choisissez « Déjà enregistrée » et sélectionnez-la. S'il relève d'une période que l'application ne suit pas, choisissez « Hors comptabilité suivie ici ».
+
+**Corriger une commande validée** : annulez la réception ou la facture avec un motif, puis ressaisissez-la.
+
+### Enregistrer le stock initial
+
+**Historique et stock initial > Stock initial** : indiquez la date du comptage et la quantité présente de chaque article. L'application affiche ce qu'elle connaît (anciennes commandes, autres entrées, sorties) et l'écart. Après validation, le stock est égal au comptage : les pièces reçues mais plus présentes deviennent des « sorties antérieures non détaillées ».
+
+Vous pouvez saisir les anciennes commandes avant ou après le comptage : elles ne sont jamais ajoutées deux fois. Ensuite, un article se corrige par un **inventaire physique**.
+
 ### Les quatre espaces de stock
 
 Le stock est séparé en quatre espaces : **Première équipe**, **École de loisir**, **Catégories de jeunes** et **Store des fans**. Un même produit peut être présent dans plusieurs espaces, avec une quantité propre à chacun.

@@ -327,14 +327,14 @@ export async function reconciliation(clubId: number, from: string, to: string) {
   const unbilled = await q<any>(`SELECT o.id, o.number, t.name supplier, COALESCE(r.s,0)::bigint received_cents, COALESCE(i.s,0)::bigint invoiced_cents FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id
     LEFT JOIN LATERAL (SELECT SUM(l.cost_cents)::bigint s FROM store_receptions x JOIN store_reception_lines l ON l.reception_id=x.id WHERE x.order_id=o.id AND x.status='validee') r ON TRUE
     LEFT JOIN LATERAL (SELECT SUM(amount_cents)::bigint s FROM store_purchase_invoices WHERE order_id=o.id AND cancelled_at IS NULL) i ON TRUE
-    WHERE o.club_id=$1 AND o.status<>'annulee' AND o.ordered_on IS NOT NULL AND (EXISTS (SELECT 1 FROM store_order_commitments k WHERE k.order_id=o.id) OR COALESCE(r.s,0)<>COALESCE(i.s,0)) ORDER BY o.id`, [clubId]);
+    WHERE o.club_id=$1 AND o.status<>'annulee' AND o.ordered_on IS NOT NULL AND (EXISTS (SELECT 1 FROM store_order_commitments k WHERE k.order_id=o.id) OR COALESCE(r.s,0)<>COALESCE(i.s,0)) AND NOT EXISTS (SELECT 1 FROM store_po_history h WHERE h.order_id=o.id AND h.finance<>'creer') ORDER BY o.id`, [clubId]);
   const stock = (await one<any>(`SELECT (SELECT COALESCE(SUM(stock_value_cents),0) FROM store_variants WHERE club_id=$1)::bigint variants_cents, (SELECT COALESCE(SUM(value_cents),0) FROM store_moves WHERE club_id=$1)::bigint ledger_cents,
       (SELECT COALESCE(SUM(stock_qty),0) FROM store_variants WHERE club_id=$1)::int variants_qty, (SELECT COALESCE(SUM(qty),0) FROM store_moves WHERE club_id=$1)::int ledger_qty`, [clubId]))!;
   // saisies manuelles qui feraient double emploi avec le Store
   const manual = await q<any>(`SELECT 'Recette' kind, r.reference, r.op_date d, c.name category, r.due_cents cents FROM revenues r JOIN store_settings st ON st.club_id=r.club_id JOIN categories c ON c.id=r.category_id
       WHERE r.club_id=$1 AND NOT r.cancelled AND r.data_origin<>'store' AND r.due_cents IS NOT NULL AND (r.category_id=st.revenue_category_id OR r.department_id=st.department_id) AND r.op_date BETWEEN GREATEST($2::date, st.created_at::date) AND $3
     UNION ALL SELECT 'Dépense', e.reference, e.invoice_date, c.name, e.invoiced_cents FROM expenses e JOIN store_settings st ON st.club_id=e.club_id JOIN categories c ON c.id=e.category_id
-      WHERE e.club_id=$1 AND NOT e.cancelled AND e.data_origin<>'store' AND e.invoiced_cents IS NOT NULL AND e.category_id=st.purchase_category_id AND e.invoice_date BETWEEN GREATEST($2::date, st.created_at::date) AND $3 ORDER BY 3, 2`, P);
+      WHERE e.club_id=$1 AND NOT e.cancelled AND e.data_origin<>'store' AND NOT EXISTS (SELECT 1 FROM store_po_history h WHERE h.expense_id=e.id) AND e.invoiced_cents IS NOT NULL AND e.category_id=st.purchase_category_id AND e.invoice_date BETWEEN GREATEST($2::date, st.created_at::date) AND $3 ORDER BY 3, 2`, P);
   const receiptsNet = accounts.reduce((a, x) => a + x.received_cents, 0); const paymentsNet = methods.reduce((a, m) => a + m.net_cents, 0);
   return {
     from, to, sales: { gross: s.gross, discount: s.discount, returns: s.returns, store_net: s.net, finance_net: fin.s, gap: s.net - fin.s, mismatches }, cash: { methods, accounts, store_net: paymentsNet, finance_net: receiptsNet, gap: paymentsNet - receiptsNet },
