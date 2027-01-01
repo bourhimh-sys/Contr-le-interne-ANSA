@@ -4,7 +4,8 @@ WORKDIR /app/client
 COPY client/package*.json ./
 RUN npm ci
 COPY client/ ./
-RUN npm run build
+# vite build seul : la vérification des types (npm run build) a besoin des sources du serveur, absentes de cette étape
+RUN npx vite build
 
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*

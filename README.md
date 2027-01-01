@@ -134,8 +134,7 @@ gestion.monclub.ma {
 
 Les migrations s'appliquent automatiquement au démarrage (table `schema_migrations`).
 
-> Le fichier Dockerfile n'a pas pu être exécuté dans l'environnement de développement de cette version (pas de démon Docker) :
-> l'option B est celle qui a été testée de bout en bout.
+Guide pas à pas pour DigitalOcean (Droplet + Docker + HTTPS automatique) : **docs/DEPLOIEMENT_DIGITALOCEAN.md**.
 
 ## Sauvegarde et restauration
 
