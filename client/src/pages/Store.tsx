@@ -9,7 +9,7 @@ import { StoreCtx, StoreMeta } from './store/shared';
 
 const Setup = lazy(() => import('./store/Settings').then((m) => ({ default: m.Setup })));
 const PAGES: Record<string, ComponentType> = {
-  '': lazy(() => import('./store/Dashboard')), catalogue: lazy(() => import('./store/Catalogue')), stock: lazy(() => import('./store/Stock')), mouvements: lazy(() => import('./store/Moves')), achats: lazy(() => import('./store/Purchases')), equipements: lazy(() => import('./store/Equipment')), ventes: lazy(() => import('./store/Sales')), commandes: lazy(() => import('./store/Orders')),
+  '': lazy(() => import('./store/Dashboard')), catalogue: lazy(() => import('./store/Catalogue')), stock: lazy(() => import('./store/Stock')), mouvements: lazy(() => import('./store/Moves')), achats: lazy(() => import('./store/Purchases')), espaces: lazy(() => import('./store/Spaces')), transferts: lazy(() => import('./store/Transfers')), equipements: lazy(() => import('./store/Equipment')), ventes: lazy(() => import('./store/Sales')), commandes: lazy(() => import('./store/Orders')),
   clients: lazy(() => import('./store/Customers')), retours: lazy(() => import('./store/Returns')), inventaires: lazy(() => import('./store/Inventories')), rentabilite: lazy(() => import('./store/Profit')), rapports: lazy(() => import('./store/Reports')), parametres: lazy(() => import('./store/Settings')),
 };
 export default function Store() {

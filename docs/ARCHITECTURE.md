@@ -31,7 +31,7 @@ Le schéma complet et commenté est dans `server/src/db/migrations/001_schema.sq
 
 Tableau de bord · Indicateurs (KPI) · Alertes · Rapports mensuels · Budget (saisie, versions, budget/réalisé) · Recettes et créances ·
 Dépenses et dettes · Trésorerie (situation, mouvements, rapprochement, prévisionnel, comptes) · Contrats · Importation ·
-Store & gestion du stock (14 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
+Store & gestion du stock (16 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
 
 ## 4. Rôles
 
@@ -132,7 +132,7 @@ Routes : `/api/store/…` (`routes/store.ts`, `store-sales.ts`, `store-purchases
 
 **Stock.** `store_moves` est un registre valorisé, une ligne par variante et par mouvement (stock avant, stock après, motif, document, auteur). La base refuse elle-même :
 une quantité changée sans mouvement (contrôle à la validation de la transaction), une ligne du registre modifiée ou supprimée, une sortie au-delà du stock qui n'est pas « forcée » et justifiée.
-Seul l'administrateur peut forcer une sortie (10 caractères de justification au minimum).
+Aucun stock ne devient négatif. Un réglage (`allow_forced_exit`, désactivé par défaut) permet à l'administrateur de forcer une vente, avec 10 caractères de justification au minimum.
 
 **Transactions et ventes simultanées.** Chaque opération est une transaction unique : pièce, mouvements, recette ou dépense, audit ; tout est enregistré ou rien. Les écritures du Store d'un club passent l'une après l'autre
 (verrou sur `store_settings`, puis sur les variantes dans l'ordre des identifiants). Une clé de demande évite qu'un double clic enregistre deux ventes.
@@ -166,6 +166,8 @@ L'administrateur peut passer outre avec une justification, conservée dans l'op�
 
 ### Équipements et dotations (migration 014)
 
+> Les trois « destinations » de cette version sont devenues **quatre espaces de stock** avec la migration 015 (section suivante), qui fait foi pour le stock et les centres de coût.
+
 Une commande fournisseur peut servir trois **destinations**. La destination est portée par la fiche produit et figée dès le premier document.
 
 | Destination | Dépense du club | Stock | Usage |
@@ -181,3 +183,21 @@ Une commande fournisseur peut servir trois **destinations**. La destination est 
 - **Délai par ligne** : le retard d'une commande se juge sur ses articles non reçus.
 - **Répartition des tailles** : possible jusqu'à la livraison, sans changer le nombre de pièces ni le montant de chaque modèle.
 - **Dotations** : sortie de stock au coût (`dotation`) ; retour `réutilisable` en stock, `hors d'usage` ou `perdu` seulement tracé. Aucun effet sur le résultat du Store. Droit `store.equip`.
+
+### Quatre espaces de stock (migration 015)
+
+| Espace (`store_variants.space`) | Dépense du club | Centre de coût (service) | Sorties |
+|---|---|---|---|
+| `premiere` Première équipe | Équipements et matériel sportif | Équipe première | Distributions, transferts |
+| `ecole` École de loisir | École – Matériel et équipements | École de loisirs | Distributions aux participants, transferts |
+| `jeunes` Catégories de jeunes | Équipements et matériel sportif | Formation | Distributions, transferts |
+| `store` Store des fans | Achats de marchandises (Store) | Store officiel | Ventes, transferts |
+
+- **Un produit, plusieurs espaces.** `store_products` garde une fiche et un identifiant uniques. Chaque taille / couleur a une ligne de stock par espace, avec ses mouvements, sa valeur, ses seuils et ses inventaires. Le stock du club est leur somme. L'espace d'une ligne ne change jamais (déclencheur).
+- **Transferts** (`store_transfers`, `store-transfers.ts`) : la demande ne bouge rien ; la validation crée une sortie et une entrée liées, de même quantité et de même valeur. La base refuse un transfert déséquilibré. Jamais de dépassement. Aucune écriture comptable : la dépense d'origine n'est comptée qu'une fois.
+- **Distributions** (`store_issues`) : un seul espace par distribution ; joueur, staff, équipe, catégorie ou participant de l'école ; accusé de réception avec signature facultative. Ni vente, ni recette, ni nouvelle dépense.
+- **École** : un article relié au catalogue (`school_items.variant_id`) a son stock dans le registre commun, lu par `school_item_stock()`. Une remise faite depuis le Store ou depuis l'École est la même opération (`chargeForIssue` applique la règle « une tenue par enfant »). Un article ancien se relie à sa première opération ou en un clic ; son stock entre par un mouvement d'ouverture.
+- **Vue par espace** : `store-spaces.ts` (`/api/store/spaces`). Attribuées = distribuées et non rendues + restantes. Les transferts sont exclus des entrées et sorties du club entier.
+- **Commandes annulées** (`store-orders-delete.ts`) : suppression réservée au statut « Annulée » et au droit `store.validate`, par la corbeille du club, restaurable par l'administrateur. Une réception, une facture ou une dépense liée bloque la suppression ; la commande s'archive (`archived_at`).
+- **Lignes de commande** : montant = quantité × prix − remise (`lineNet`). Des réceptions partielles successives retombent exactement sur le montant de la ligne.
+- **Renommage** : `store_product_names` garde les anciens noms et références, pris en compte par la recherche.

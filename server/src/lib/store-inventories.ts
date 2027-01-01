@@ -2,18 +2,18 @@
 // Le comptage ne modifie jamais le stock : seules les corrections validées par une personne habilitée créent des mouvements.
 import { HttpError, audit, userCan } from './http.js';
 import { all, applyMove, assertPast, assertSeparation, fallbackCost, lockVariants, nextNo, one, variantName, type Ctx, type MoveResult } from './store.js';
-import { MOVE_TYPES, type MoveType } from './store-core.js';
+import { MOVE_TYPES, type MoveType, type Space } from './store-core.js';
 
-export interface InventoryIn { kind: 'ouverture' | 'physique'; label?: string | null; inventory_date?: string | null; scope: { all?: boolean; category_ids?: number[]; product_ids?: number[]; variant_ids?: number[] } }
+export interface InventoryIn { kind: 'ouverture' | 'physique'; label?: string | null; inventory_date?: string | null; scope: { space?: Space | null; all?: boolean; category_ids?: number[]; product_ids?: number[]; variant_ids?: number[] } }
 export async function createInventory(x: Ctx, d: InventoryIn) {
   const date = d.inventory_date ?? x.today; assertPast(x, date, 'La date de l’inventaire');
   const s = d.scope; const pick = [s.category_ids, s.product_ids, s.variant_ids].some((l) => l?.length);
   if (!s.all && !pick) throw new HttpError(400, 'Choisissez les produits à inventorier.');
   // produits en catalogue, et tout produit retiré du catalogue dont il reste du stock
   const rows = await all(x.c, `SELECT v.id, v.stock_qty, v.stock_value_cents, v.last_cost_cents, p.purchase_price_cents, EXISTS (SELECT 1 FROM store_moves m WHERE m.variant_id=v.id) used FROM store_variants v JOIN store_products p ON p.id=v.product_id
-    WHERE v.club_id=$1 AND p.destination<>'ecole' AND ((v.active AND p.deleted_at IS NULL AND p.archived_at IS NULL) OR v.stock_qty <> 0)
+    WHERE v.club_id=$1 AND ($6::text IS NULL OR v.space=$6) AND ((v.active AND p.deleted_at IS NULL AND p.archived_at IS NULL) OR v.stock_qty <> 0)
       AND ($2::boolean OR p.category_id = ANY($3::int[]) OR p.subcategory_id = ANY($3::int[]) OR p.id = ANY($4::int[]) OR v.id = ANY($5::int[])) ORDER BY p.name, v.id FOR UPDATE OF v`,
-    [x.clubId, !!s.all, s.category_ids ?? [], s.product_ids ?? [], s.variant_ids ?? []]);
+    [x.clubId, !!s.all, s.category_ids ?? [], s.product_ids ?? [], s.variant_ids ?? [], s.space ?? null]);
   const list = d.kind === 'ouverture' ? rows.filter((r) => !r.used) : rows;
   if (!list.length) throw new HttpError(400, d.kind === 'ouverture' ? 'Tous ces produits ont déjà des mouvements de stock : utilisez un inventaire physique.' : 'Aucun produit à inventorier.');
   const busy = await all(x.c, `SELECT DISTINCT i.number FROM store_inventory_lines l JOIN store_inventories i ON i.id=l.inventory_id WHERE i.club_id=$1 AND i.status IN ('en_cours','a_valider') AND l.variant_id = ANY($2::int[])`, [x.clubId, list.map((r) => r.id)]);

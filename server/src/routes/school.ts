@@ -13,8 +13,11 @@ import { clubBrand, drawLogo } from '../lib/pdf.js';
 import { todayCasablanca, round2 } from '../lib/kpi-core.js';
 import { scopeOf } from '../lib/scope.js';
 import { executeDeletion } from '../lib/deletion.js';
+import { applyMove, openStore, type Ctx } from '../lib/store.js';
+import { adoptSchoolItems } from '../lib/store-spaces.js';
+import { createIssues, returnIssue } from '../lib/store-equipment.js';
 import {
-  setupSchool, settingsOf, plannedCharges, createCharge, syncRevenue, billDue, chargeBalanceSql, nextReceiptNo, autoAllocate,
+  chargeForIssue, setupSchool, settingsOf, plannedCharges, createCharge, syncRevenue, billDue, chargeBalanceSql, nextReceiptNo, autoAllocate,
   DOC_TYPES, DOC_LABELS, DEFAULT_REMINDER, addMonths, monthOf,
 } from '../lib/school.js';
 
@@ -533,7 +536,12 @@ school.post('/school/reminders/:id/:action', requirePerm('school.finance'), ah(a
 }));
 
 // ------------------------------------------------------------ Équipements et stock
-const stockSql = `COALESCE((SELECT SUM(m.quantity) FROM school_stock_moves m WHERE m.item_id=i.id),0)::int`;
+const stockSql = 'school_item_stock(i.id, NULL)';   // registre commun pour un article relié au catalogue, mouvements de l'école sinon
+/** Store en service : le stock de l'école est l'espace « École » du registre commun ; l'article est relié au catalogue à sa première opération. Sinon, l'école tient son stock seule. */
+async function registry(req: any, c: any, itemId: number): Promise<{ x: Ctx; variantId: number } | null> {
+  if (!(await c.query('SELECT 1 FROM store_settings WHERE club_id=$1', [cid(req)])).rows.length) return null;
+  const x = await openStore(req, c); await adoptSchoolItems(x, itemId); return { x, variantId: (await c.query('SELECT variant_id FROM school_items WHERE id=$1', [itemId])).rows[0]?.variant_id };
+}
 school.get('/school/items', requirePerm('school.read'), ah(async (req: any, res) => {
   if (!can(req, 'school.stock') && !can(req, 'school.finance.read')) throw new HttpError(403, 'Accès réservé au responsable des équipements.');
   res.json(await q(`SELECT i.*, ${stockSql} stock, ${stockSql} * COALESCE(i.unit_cost_cents,0) stock_value_cents,
@@ -548,14 +556,18 @@ school.post('/school/items', requirePerm('school.stock'), ah(async (req: any, re
 }));
 school.put('/school/items/:id', requirePerm('school.stock'), ah(async (req: any, res) => {
   const d = parse(itemSchema.partial(), req.body); const before = await one<any>('SELECT * FROM school_items WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]); if (!before) throw new HttpError(404, 'Article introuvable.');
+  if (before.variant_id) for (const k of ['reference', 'designation', 'size', 'unit_cost_cents'] as const) if (d[k] !== undefined && (d[k] ?? null) !== (before[k] ?? null)) throw new HttpError(409, 'Cet article est relié au catalogue : modifiez son nom, sa référence, sa taille ou son coût depuis Store > Catalogue.');
   const keys = Object.keys(d); if (!keys.length) return res.json(before);
   const row = await one(`UPDATE school_items SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')} WHERE id=$1 RETURNING *`, [before.id, ...keys.map((k) => (d as any)[k])]);
   await audit(req, 'update', 'school_items', before.id, before, row); res.json(row);
 }));
 school.get('/school/stock/moves', requirePerm('school.stock'), ah(async (req: any, res) => {
-  res.json(await q(`SELECT m.*, i.designation, i.reference, i.size, k.last_name, k.first_name, ex.reference expense_reference, u.full_name created_by_name FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id
+  // opérations du module École, et mouvements du registre commun faits ailleurs (réceptions, transferts, inventaires)
+  res.json(await q(`SELECT * FROM (SELECT m.id, m.item_id, m.move_date, m.type, m.quantity, m.unit_cost_cents, m.enrollment_id, m.notes, m.created_at, i.designation, i.reference, i.size, k.last_name, k.first_name, ex.reference expense_reference, u.full_name created_by_name FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id
     LEFT JOIN school_enrollments e ON e.id=m.enrollment_id LEFT JOIN school_children k ON k.id=e.child_id LEFT JOIN expenses ex ON ex.id=m.expense_id LEFT JOIN users u ON u.id=m.created_by
-    WHERE m.club_id=$1 ORDER BY m.move_date DESC, m.id DESC LIMIT 500`, [cid(req)]));
+    WHERE m.club_id=$1
+    UNION ALL SELECT -r.id, i.id, r.move_date, CASE WHEN r.type IN ('reception','achat') THEN 'achat' WHEN r.type='dotation' THEN 'remise' WHEN r.type='retour_dotation' THEN 'retour' ELSE 'ajustement' END, r.qty, NULL, NULL, r.reason, r.moved_at, i.designation, i.reference, i.size, NULL, NULL, r.doc_ref, r.user_label
+      FROM store_moves r JOIN school_items i ON i.variant_id=r.variant_id WHERE r.club_id=$1 AND NOT EXISTS (SELECT 1 FROM school_stock_moves y WHERE y.move_id=r.id)) z ORDER BY z.move_date DESC, z.created_at DESC LIMIT 500`, [cid(req)]));
 }));
 // Achat : entrée en stock et UNE dépense du département de l'école (catégorie matériel et équipements)
 school.post('/school/stock/purchase', requirePerm('school.stock'), ah(async (req: any, res) => {
@@ -572,9 +584,10 @@ school.post('/school/stock/purchase', requirePerm('school.stock'), ah(async (req
       expenseId = (await c.query(`INSERT INTO expenses(club_id,reference,category_id,department_id,commitment_date,committed_cents,invoiced_cents,invoice_date,due_date,notes,data_origin,created_by)
         VALUES ($1,$2,$3,$4,$5,$6,$6,$5,$5,$7,'ecole',$8) RETURNING id`, [cid(req), ref, cat.id, st.department_id, d.move_date, total, `Achat école : ${d.quantity} × ${it.designation}${it.size ? ` (${it.size})` : ''}${d.supplier ? ` – ${d.supplier}` : ''}${d.invoice_ref ? ` – facture ${d.invoice_ref}` : ''}`, req.user.id])).rows[0].id;
     }
-    const m = (await c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,expense_id,supplier,notes,created_by) VALUES ($1,$2,$3,'achat',$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [cid(req), it.id, d.move_date, d.quantity, d.unit_cost_cents, expenseId, d.supplier ?? it.supplier, d.notes ?? null, req.user.id])).rows[0];
-    await c.query('UPDATE school_items SET unit_cost_cents=$2, supplier=COALESCE($3, supplier) WHERE id=$1', [it.id, d.unit_cost_cents, d.supplier ?? null]);
+    const g = await registry(req, c, it.id); const mv = g ? await applyMove(g.x, { variantId: g.variantId, type: 'achat', qty: d.quantity, cost: d.quantity * d.unit_cost_cents, date: d.move_date, reason: `Achat de l’école${d.supplier ? ` – ${d.supplier}` : ''}`, doc: { type: 'entree', ref: d.invoice_ref ?? null } }) : null;
+    const m = (await c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,expense_id,supplier,notes,created_by,move_id) VALUES ($1,$2,$3,'achat',$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [cid(req), it.id, d.move_date, d.quantity, d.unit_cost_cents, expenseId, d.supplier ?? it.supplier, d.notes ?? null, req.user.id, mv?.id ?? null])).rows[0];
+    await c.query('UPDATE school_items SET unit_cost_cents=CASE WHEN variant_id IS NULL THEN $2 ELSE unit_cost_cents END, supplier=COALESCE($3, supplier) WHERE id=$1', [it.id, d.unit_cost_cents, d.supplier ?? null]);
     await audit(req, 'create', 'school_stock_moves', m.id, null, { achat: m, depense: expenseId }, null, c);
     return m;
   });
@@ -588,23 +601,12 @@ school.post('/school/stock/issue', requirePerm('school.stock'), ah(async (req: a
     const it = (await c.query(`SELECT i.*, ${stockSql} stock FROM school_items i WHERE i.id=$1 AND i.club_id=$2`, [d.item_id, cid(req)])).rows[0]; if (!it) throw new HttpError(404, 'Article introuvable.');
     const e = (await c.query(`SELECT e.*, k.last_name || ' ' || k.first_name child_name FROM school_enrollments e JOIN school_children k ON k.id=e.child_id WHERE e.id=$1 AND e.club_id=$2`, [d.enrollment_id, cid(req)])).rows[0]; if (!e) throw new HttpError(404, 'Inscription introuvable.');
     if (it.stock < d.quantity) throw new HttpError(409, `Rupture de stock : ${it.stock} disponible(s) pour « ${it.designation}${it.size ? ` (${it.size})` : ''} ».`);
-    let chargeId: number | null = null;
-    if (it.kind === 'tenue') {
-      const prev = (await c.query(`SELECT m.move_date FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id WHERE m.enrollment_id=$1 AND m.type='remise' AND i.kind='tenue'
-        AND NOT EXISTS (SELECT 1 FROM school_stock_moves r WHERE r.type='retour' AND r.enrollment_id=m.enrollment_id AND r.item_id=m.item_id AND r.created_at > m.created_at)`, [e.id])).rows[0];
-      if (prev && !d.second) throw new HttpError(409, `Une tenue a déjà été remise à cet enfant le ${String(prev.move_date).split('-').reverse().join('/')} pour cette saison. Cochez « seconde tenue » si c’est voulu.`, { code: 'deja_remise' });
-      const fee = (await c.query(`SELECT * FROM school_fee_types WHERE club_id=$1 AND code='tenue'`, [cid(req)])).rows[0];
-      if (fee) {
-        const existing = (await c.query('SELECT id, status FROM school_charges WHERE enrollment_id=$1 AND fee_type_id=$2 AND status<>$3 ORDER BY id LIMIT 1', [e.id, fee.id, 'annulee'])).rows[0];
-        if (!prev && existing) {                       // première tenue : l'échéance existe déjà ; remise = facturation (jamais un nouvel encaissement)
-          chargeId = existing.id;
-          if (existing.status === 'prevue') { await c.query(`UPDATE school_charges SET status='facturee' WHERE id=$1`, [existing.id]); await syncRevenue(c, existing.id); }
-        }
-        else if (!prev && !existing) chargeId = (await createCharge(c, cid(req), req.user.id, e, { fee, label: fee.label, period_start: d.move_date, period_end: null, due_date: d.move_date, amount_cents: it.sale_price_cents ?? fee.amount_cents }))?.id ?? null;
-        else if (prev && d.bill_second) chargeId = (await createCharge(c, cid(req), req.user.id, e, { fee, label: `${fee.label} (seconde tenue)`, period_start: d.move_date, period_end: null, due_date: d.move_date, amount_cents: it.sale_price_cents ?? fee.amount_cents }))?.id ?? null;
-        await billDue(c, cid(req));
-      }
+    const g = await registry(req, c, it.id);
+    if (g) {   // même opération que depuis Store > Distributions
+      await createIssues(g.x, { date: d.move_date, notes: d.reason ?? null, second: d.second, bill_second: d.bill_second, beneficiaries: [{ kind: 'enfant', enrollment_id: e.id, lines: [{ variant_id: g.variantId, qty: d.quantity }] }] });
+      return (await c.query('SELECT * FROM school_stock_moves WHERE item_id=$1 AND enrollment_id=$2 ORDER BY id DESC LIMIT 1', [it.id, e.id])).rows[0];
     }
+    const chargeId = await chargeForIssue(c, cid(req), req.user.id, it, e, d);
     const m = (await c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,enrollment_id,charge_id,notes,created_by) VALUES ($1,$2,$3,'remise',$4,$5,$6,$7,$8,$9) RETURNING *`,
       [cid(req), it.id, d.move_date, -d.quantity, it.unit_cost_cents, e.id, chargeId, d.reason ?? null, req.user.id])).rows[0];
     await audit(req, 'create', 'school_stock_moves', m.id, null, { remise: it.designation, enfant: e.child_name, echeance: chargeId }, d.reason ?? null, c);
@@ -616,6 +618,18 @@ school.post('/school/stock/adjust', requirePerm('school.stock'), ah(async (req: 
   const d = parse(z.object({ item_id: zId, quantity: z.number().int().refine((x) => x !== 0, 'Quantité non nulle'), move_date: zDate, type: z.enum(['retour', 'ajustement']), enrollment_id: opt(zId), reason: zText(300).min(5, 'Motif obligatoire') }), req.body);
   const it = await one<any>(`SELECT i.*, ${stockSql} stock FROM school_items i WHERE i.id=$1 AND i.club_id=$2`, [d.item_id, cid(req)]); if (!it) throw new HttpError(404, 'Article introuvable.');
   if (it.stock + d.quantity < 0) throw new HttpError(409, 'Le stock ne peut pas devenir négatif.');
+  const done = await tx(async (c) => {
+    const g = await registry(req, c, it.id); if (!g) return null;
+    if (d.type === 'retour' && d.enrollment_id && d.quantity > 0) {   // restitution d'un équipement remis : rattachée à sa distribution
+      let left = d.quantity; for (const l of (await c.query(`SELECT l.id, l.issue_id, l.qty-COALESCE((SELECT SUM(qty) FROM store_issue_returns WHERE line_id=l.id),0)::int held FROM store_issue_lines l JOIN store_issues i ON i.id=l.issue_id WHERE i.enrollment_id=$1 AND l.variant_id=$2 ORDER BY l.id DESC`, [d.enrollment_id, g.variantId])).rows) { const n = Math.min(left, l.held); if (n > 0) { await returnIssue(g.x, l.issue_id, { date: d.move_date, note: d.reason, lines: [{ line_id: l.id, qty: n, condition: 'reutilisable' }] }); left -= n; } }
+      if (left === 0) return (await c.query('SELECT * FROM school_stock_moves WHERE item_id=$1 ORDER BY id DESC LIMIT 1', [it.id])).rows[0];
+      if (left < d.quantity) throw new HttpError(409, `Seulement ${d.quantity - left} équipement(s) de ce type restent à rendre par cet enfant.`);
+    }
+    const mv = await applyMove(g.x, { variantId: g.variantId, type: d.quantity < 0 ? 'inventaire_moins' : d.type === 'retour' ? 'reintegration' : 'inventaire_plus', qty: Math.abs(d.quantity), date: d.move_date, reason: d.reason, doc: { type: d.quantity < 0 ? 'sortie' : 'entree' } });
+    const m = (await c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,enrollment_id,notes,created_by,move_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [cid(req), it.id, d.move_date, d.type, d.quantity, it.unit_cost_cents, d.enrollment_id ?? null, d.reason, req.user.id, mv.id])).rows[0];
+    await audit(req, 'create', 'school_stock_moves', m.id, null, m, d.reason, c); return m;
+  });
+  if (done) return res.status(201).json(done);
   const m = await one<any>(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,enrollment_id,notes,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
     [cid(req), it.id, d.move_date, d.type, d.quantity, it.unit_cost_cents, d.enrollment_id ?? null, d.reason, req.user.id]);
   await audit(req, 'create', 'school_stock_moves', m.id, null, m, d.reason); res.status(201).json(m);

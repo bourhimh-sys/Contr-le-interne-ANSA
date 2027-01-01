@@ -25,7 +25,7 @@ async function customerOf(x: Ctx, id: number | null | undefined) {
   return k;
 }
 function assertSellable(v: any) {
-  if (v.destination !== 'store') throw new HttpError(409, `« ${variantName(v)} » n’est pas destiné à la vente (équipes ou école de loisirs).`);
+  if (v.destination !== 'store') throw new HttpError(409, `« ${variantName(v)} » n’est pas destiné à la vente : ce stock appartient à un espace d’équipement sportif.`);
   if (v.deleted_at || v.archived_at || v.product_status !== 'actif' || !v.active) throw new HttpError(409, `« ${variantName(v)} » n’est plus en vente (produit ou variante inactif, archivé ou supprimé).`);
 }
 /** Prix du catalogue (ou prix convenu d'une commande), remises dans les limites autorisées, montant net strictement positif. */

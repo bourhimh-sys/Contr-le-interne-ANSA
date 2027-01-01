@@ -373,9 +373,10 @@ export const ETATS: Etat[] = [
     key: 'ecole_stock', group: 'École de loisirs', label: 'Stock d’équipements', perms: ['school.stock', 'school.finance.read'], school: true,
     description: 'Stock par article à la date de fin, valeur, ruptures, et mouvements de la période.',
     async render(pdf, p) {
-      const items = await q<any>(`SELECT i.*, COALESCE((SELECT SUM(m.quantity) FROM school_stock_moves m WHERE m.item_id=i.id AND m.move_date<=$2),0)::int stock FROM school_items i WHERE i.club_id=$1 ORDER BY i.designation, i.size`, [p.clubId, p.to]);
+      const items = await q<any>(`SELECT i.*, school_item_stock(i.id, $2::date) stock FROM school_items i WHERE i.club_id=$1 ORDER BY i.designation, i.size`, [p.clubId, p.to]);
       const moves = await q<any>(`SELECT m.move_date, m.type, m.quantity, i.designation, i.size, k.last_name, k.first_name FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id
-        LEFT JOIN school_enrollments e ON e.id=m.enrollment_id LEFT JOIN school_children k ON k.id=e.child_id WHERE m.club_id=$1 AND m.move_date BETWEEN $2 AND $3 ORDER BY m.move_date, m.id`, [p.clubId, p.from, p.to]);
+        LEFT JOIN school_enrollments e ON e.id=m.enrollment_id LEFT JOIN school_children k ON k.id=e.child_id WHERE m.club_id=$1 AND m.move_date BETWEEN $2 AND $3
+        UNION ALL SELECT r.move_date, CASE WHEN r.type IN ('reception','achat') THEN 'achat' ELSE 'ajustement' END, r.qty, i.designation, i.size, NULL, NULL FROM store_moves r JOIN school_items i ON i.variant_id=r.variant_id WHERE r.club_id=$1 AND r.move_date BETWEEN $2 AND $3 AND r.type NOT IN ('dotation','retour_dotation') AND NOT EXISTS (SELECT 1 FROM school_stock_moves y WHERE y.move_id=r.id) ORDER BY 1`, [p.clubId, p.from, p.to]);
       pdf.title('École de loisirs : stock d’équipements', `Stock au ${dfr(p.to)} · mouvements du ${dfr(p.from)} au ${dfr(p.to)}`);
       pdf.table([{ h: 'Réf.', w: 0.8 }, { h: 'Article', w: 2 }, { h: 'Taille', w: 0.7 }, { h: 'Stock', w: 0.6, align: 'right' }, { h: 'Seuil', w: 0.5, align: 'right' }, { h: 'Coût unit.', w: 0.9, align: 'right' }, { h: 'Valeur', w: 1, align: 'right' }, { h: 'Fournisseur', w: 1.2 }],
         items.map((i) => [i.reference, i.designation, i.size, i.stock <= 0 ? `${i.stock} (rupture)` : i.stock <= i.min_quantity ? `${i.stock} (seuil)` : i.stock, i.min_quantity, mad(i.unit_cost_cents), mad(Math.max(0, i.stock) * Number(i.unit_cost_cents ?? 0)), i.supplier]),

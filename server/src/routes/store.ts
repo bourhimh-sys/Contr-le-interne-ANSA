@@ -11,9 +11,9 @@ import { deleteAttachmentIfUnused, readAttachment, storeAttachment } from '../li
 import { clubBrand } from '../lib/pdf.js';
 import { todayCasablanca } from '../lib/kpi-core.js';
 import { imageMime } from './core.js';
-import { action, filterOf, opt, page, qs, refreshAlerts, requireAny, seesAllSales, seesCosts, settings, withNote, withReason, zDate, zId, zMoney, zNote, zPrice, zQty, zReason, zRef, zText } from '../lib/store-http.js';
+import { scopeParam, zSpace, action, filterOf, opt, page, qs, refreshAlerts, requireAny, seesAllSales, seesCosts, settings, withNote, withReason, zDate, zId, zMoney, zNote, zPrice, zQty, zReason, zRef, zText } from '../lib/store-http.js';
 import { all, once, one as first, setupStore, switchValuation, type Ctx } from '../lib/store.js';
-import { CONDITIONS, DESTINATIONS, INVENTORY_STATUS, ISSUE_CONDITIONS, ISSUE_KINDS, MOVE_TYPES, ORDER_STATUS, PO_STATUS, PRODUCT_STATUS, RETURN_MOTIVES, SALE_STATUS, SETTLEMENTS, STOCK_STATES, TERM_TRIGGERS, VALUATION_LABELS, VAT_RATES } from '../lib/store-core.js';
+import { CONDITIONS, DEST_KEYS, DESTINATIONS, INVENTORY_STATUS, ISSUE_CONDITIONS, ISSUE_KINDS, MOVE_TYPES, ORDER_STATUS, PO_STATUS, PRODUCT_STATUS, RETURN_MOTIVES, SALE_STATUS, SETTLEMENTS, SPACE_KINDS, STOCK_STATES, TERM_TRIGGERS, TRANSFER_STATUS, VALUATION_LABELS, VAT_RATES } from '../lib/store-core.js';
 import * as K from '../lib/store-catalog.js';
 import * as I from '../lib/store-inventories.js';
 import * as T from '../lib/store-stats.js';
@@ -47,14 +47,14 @@ store.get('/store/meta', requirePerm('store.read'), ah(async (req, res) => {
   const c = cid(req); const can = (p: any) => userCan(req, p);
   const st = await one<any>('SELECT s.*, d.name department_name, a.name cash_account_name FROM store_settings s JOIN departments d ON d.id=s.department_id JOIN bank_accounts a ON a.id=s.cash_account_id WHERE s.club_id=$1', [c]);
   const accounts = can('settings.manage') || can('store.pay') ? await q(`SELECT id, name, type, opening_date, active FROM bank_accounts WHERE club_id=$1 AND active ORDER BY type DESC, name`, [c]) : [];
-  const labels = { move_types: MOVE_TYPES, po: PO_STATUS, order: ORDER_STATUS, sale: SALE_STATUS, motives: RETURN_MOTIVES, settlements: SETTLEMENTS, conditions: CONDITIONS, inventory: INVENTORY_STATUS, stock: STOCK_STATES, product: PRODUCT_STATUS, valuation: VALUATION_LABELS, alerts: ALERT_LABELS, destinations: DESTINATIONS, issue_kinds: ISSUE_KINDS, issue_conditions: ISSUE_CONDITIONS, term_triggers: TERM_TRIGGERS, vat_rates: VAT_RATES };
+  const labels = { move_types: MOVE_TYPES, po: PO_STATUS, order: ORDER_STATUS, sale: SALE_STATUS, motives: RETURN_MOTIVES, settlements: SETTLEMENTS, conditions: CONDITIONS, inventory: INVENTORY_STATUS, stock: STOCK_STATES, product: PRODUCT_STATUS, valuation: VALUATION_LABELS, alerts: ALERT_LABELS, destinations: DESTINATIONS, space_keys: DEST_KEYS, space_kinds: SPACE_KINDS, transfer: TRANSFER_STATUS, issue_kinds: ISSUE_KINDS, issue_conditions: ISSUE_CONDITIONS, term_triggers: TERM_TRIGGERS, vat_rates: VAT_RATES };
   if (!st) return void res.json({ initialized: false, settings: null, accounts, labels });
   const full = can('settings.manage') || can('store.manage') || can('store.finance.read');
-  const pub = { store_name: st.store_name, near_min_pct: st.near_min_pct, seller_max_discount_pct: Number(st.seller_max_discount_pct), separation_duties: st.separation_duties, default_vat_rate: Number(st.default_vat_rate) };
+  const pub = { store_name: st.store_name, near_min_pct: st.near_min_pct, seller_max_discount_pct: Number(st.seller_max_discount_pct), separation_duties: st.separation_duties, default_vat_rate: Number(st.default_vat_rate), allow_forced_exit: st.allow_forced_exit };
   const admin = can('settings.manage');
   res.json({
     initialized: true, school_ready: !!(await one('SELECT 1 FROM school_settings WHERE club_id=$1', [c])),
-    ...(admin ? { expense_categories: await q(`SELECT id, name FROM categories WHERE club_id=$1 AND kind='depense' ORDER BY sort, name`, [c]), departments: await q('SELECT id, name FROM departments WHERE club_id=$1 ORDER BY name', [c]) } : {}), settings: full ? { ...pub, valuation: st.valuation, department_name: st.department_name, cash_account_id: st.cash_account_id, cash_account_name: st.cash_account_name, receipt_footer: st.receipt_footer, team_category_id: st.team_category_id, team_department_id: st.team_department_id } : pub, accounts, labels,
+    ...(admin ? { expense_categories: await q(`SELECT id, name FROM categories WHERE club_id=$1 AND kind='depense' ORDER BY sort, name`, [c]), departments: await q('SELECT id, name FROM departments WHERE club_id=$1 ORDER BY name', [c]) } : {}), settings: full ? { ...pub, valuation: st.valuation, department_name: st.department_name, cash_account_id: st.cash_account_id, cash_account_name: st.cash_account_name, receipt_footer: st.receipt_footer, team_category_id: st.team_category_id, team_department_id: st.team_department_id, youth_category_id: st.youth_category_id, youth_department_id: st.youth_department_id } : pub, accounts, labels,
     categories: await q('SELECT id, parent_id, name, sort, active FROM store_categories WHERE club_id=$1 ORDER BY sort, name', [c]),
     sizes: await q('SELECT id, label, sort, active FROM store_sizes WHERE club_id=$1 ORDER BY sort, label', [c]),
     payment_methods: await q(`SELECT m.id, m.code, m.label, m.active, m.sort${full ? ', m.account_id, a.name account_name' : ''} FROM store_payment_methods m LEFT JOIN bank_accounts a ON a.id=m.account_id WHERE m.club_id=$1${full ? '' : ' AND m.active'} ORDER BY m.sort, m.label`, [c]),
@@ -74,15 +74,15 @@ store.post('/store/setup', requirePerm('settings.manage'), ah(async (req: any, r
 }));
 store.put('/store/settings', requirePerm('settings.manage'), action(z.object({
   store_name: zText(80).min(2), cash_account_id: zId, valuation: z.enum(['cmp', 'fifo']), near_min_pct: z.number().int().min(0).max(300), seller_max_discount_pct: z.number().min(0).max(100), separation_duties: z.boolean(), receipt_footer: opt(zText(300)), reason: opt(zText(300)),
-  team_category_id: opt(zId), team_department_id: opt(zId), default_vat_rate: z.number().min(0).max(100).optional(),
+  team_category_id: opt(zId), team_department_id: opt(zId), youth_category_id: opt(zId), youth_department_id: opt(zId), allow_forced_exit: z.boolean().optional(), default_vat_rate: z.number().min(0).max(100).optional(),
 }), async (x, d, req) => {
   const a = await first(x.c, 'SELECT type FROM bank_accounts WHERE id=$1 AND club_id=$2 AND active', [d.cash_account_id, x.clubId]); if (a?.type !== 'caisse') throw new HttpError(400, 'La caisse du Store doit être un compte de type « caisse » actif.');
-  if (d.team_category_id && !(await first(x.c, `SELECT 1 FROM categories WHERE id=$1 AND club_id=$2 AND kind='depense'`, [d.team_category_id, x.clubId]))) throw new HttpError(400, 'Catégorie de dépenses inconnue.');
-  if (d.team_category_id && d.team_category_id === x.st.purchase_category_id) throw new HttpError(400, 'Choisissez une autre catégorie que les achats de marchandises du Store : les équipements n’entrent pas dans son résultat.');
-  if (d.team_department_id && !(await first(x.c, 'SELECT 1 FROM departments WHERE id=$1 AND club_id=$2', [d.team_department_id, x.clubId]))) throw new HttpError(400, 'Service inconnu.');
+  for (const k of [d.team_category_id, d.youth_category_id]) if (k && !(await first(x.c, `SELECT 1 FROM categories WHERE id=$1 AND club_id=$2 AND kind='depense'`, [k, x.clubId]))) throw new HttpError(400, 'Catégorie de dépenses inconnue.');
+  if ([d.team_category_id, d.youth_category_id].includes(x.st.purchase_category_id)) throw new HttpError(400, 'Choisissez une autre catégorie que les achats de marchandises du Store : les équipements n’entrent pas dans son résultat.');
+  for (const k of [d.team_department_id, d.youth_department_id]) if (k && !(await first(x.c, 'SELECT 1 FROM departments WHERE id=$1 AND club_id=$2', [k, x.clubId]))) throw new HttpError(400, 'Service inconnu.');
   await switchValuation(x, d.valuation);
-  const row = await first(x.c, 'UPDATE store_settings SET store_name=$2, cash_account_id=$3, valuation=$4, near_min_pct=$5, seller_max_discount_pct=$6, separation_duties=$7, receipt_footer=$8, updated_by=$9, team_category_id=$10, team_department_id=$11, default_vat_rate=$12, updated_at=now() WHERE club_id=$1 RETURNING *',
-    [x.clubId, d.store_name, d.cash_account_id, d.valuation, d.near_min_pct, d.seller_max_discount_pct, d.separation_duties, d.receipt_footer ?? null, x.userId, d.team_category_id === undefined ? x.st.team_category_id : d.team_category_id, d.team_department_id === undefined ? x.st.team_department_id : d.team_department_id, d.default_vat_rate ?? x.st.default_vat_rate]);
+  const row = await first(x.c, 'UPDATE store_settings SET store_name=$2, cash_account_id=$3, valuation=$4, near_min_pct=$5, seller_max_discount_pct=$6, separation_duties=$7, receipt_footer=$8, updated_by=$9, team_category_id=$10, team_department_id=$11, default_vat_rate=$12, youth_category_id=$13, youth_department_id=$14, allow_forced_exit=$15, updated_at=now() WHERE club_id=$1 RETURNING *',
+    [x.clubId, d.store_name, d.cash_account_id, d.valuation, d.near_min_pct, d.seller_max_discount_pct, d.separation_duties, d.receipt_footer ?? null, x.userId, d.team_category_id === undefined ? x.st.team_category_id : d.team_category_id, d.team_department_id === undefined ? x.st.team_department_id : d.team_department_id, d.default_vat_rate ?? x.st.default_vat_rate, d.youth_category_id === undefined ? x.st.youth_category_id : d.youth_category_id, d.youth_department_id === undefined ? x.st.youth_department_id : d.youth_department_id, d.allow_forced_exit ?? x.st.allow_forced_exit]);
   await audit(req, 'update', 'store_settings', x.clubId, x.st, row, d.reason ?? null, x.c as any); return row;
 }, { stock: true }));
 
@@ -118,11 +118,11 @@ store.put('/store/sizes/:id', requirePerm('store.manage'), action(size, async (x
 
 // ------------------------------------------------------------ Catalogue
 const threshold = opt(z.number().int().min(0).max(1000000));
-const variant = z.object({ size_id: opt(zId), color: opt(zText(40)), model: opt(zText(60)), barcode: opt(zText(60)), sale_price_cents: opt(zPrice), min_stock: threshold, max_stock: threshold, active: z.boolean().optional() });
+const variant = z.object({ size_id: opt(zId), color: opt(zText(40)), model: opt(zText(60)), barcode: opt(zText(60)), sale_price_cents: opt(zPrice), min_stock: threshold, max_stock: threshold, active: z.boolean().optional(), space: zSpace.optional() });
 const product = z.object({
   sku: opt(z.string().trim().max(40).regex(/^[A-Za-z0-9._/-]*$/, 'Référence : lettres, chiffres, point, tiret et barre oblique')), name: zText(150).min(2, 'Nom obligatoire'), description: opt(zText(2000)), category_id: zId, subcategory_id: opt(zId), barcode: opt(zText(60)), supplier_id: opt(zId),
   purchase_price_cents: opt(zMoney), sale_price_cents: zMoney, min_stock: threshold, max_stock: threshold, status: z.enum(['actif', 'inactif']).optional(),
-  destination: z.enum(['store', 'equipe', 'ecole']).optional(), school_kind: z.enum(['tenue', 'materiel']).optional(),
+  destination: zSpace.optional(), school_kind: z.enum(['tenue', 'materiel']).optional(),
 });
 const detail = (x: Ctx, pid: any) => productDetail(x.c, x.clubId, x.st.near_min_pct, pid);
 /** Prix d'achat : visible et modifiable avec un droit sur les achats ou les finances ; sinon la valeur existante est conservée. */
@@ -130,7 +130,7 @@ async function keepCost(x: Ctx, pid: any | null, d: K.ProductIn): Promise<K.Prod
   if (seesCosts(x.req)) return d; const b = pid == null ? null : await first(x.c, 'SELECT purchase_price_cents FROM store_products WHERE id=$1 AND club_id=$2', [pid, x.clubId]); return { ...d, purchase_price_cents: b?.purchase_price_cents ?? null };
 }
 store.get('/store/products', requirePerm('store.read'), ah(async (req, res) => {
-  const st = await settings(req); res.json(await productList(pool, cid(req), st.near_min_pct, { q: qs.text(req.query.q), category_id: qs.int(req.query.category), supplier_id: qs.int(req.query.supplier), scope: userCan(req, 'store.manage') ? qs.text(req.query.scope) : undefined, destination: qs.text(req.query.destination) }));
+  const st = await settings(req); res.json(await productList(pool, cid(req), st.near_min_pct, { q: qs.text(req.query.q), category_id: qs.int(req.query.category), supplier_id: qs.int(req.query.supplier), scope: userCan(req, 'store.manage') ? qs.text(req.query.scope) : undefined, destination: DEST_KEYS.find((k) => k === scopeParam(req)) }));
 }));
 store.get('/store/products/:id', requirePerm('store.read'), ah(async (req, res) => { const st = await settings(req); res.json(await productDetail(pool, cid(req), st.near_min_pct, id(req))); }));
 store.post('/store/products', requirePerm('store.manage'), action(product.extend({ variants: z.array(variant).max(200).optional(), client_ref: zRef }), async (x, d) =>
@@ -163,14 +163,12 @@ store.get('/store/sellable', requirePerm('store.read'), ah(async (req, res) => {
   const st = await settings(req);
   res.json((await T.stockVariants(cid(req), st.near_min_pct)).filter((v) => v.sellable).map((v) => ({ variant_id: v.variant_id, product_id: v.product_id, sku: v.sku, name: v.name, category_id: v.category_id, category: v.category, size: v.size, color: v.color, model: v.model, variant_label: v.variant_label, label: v.label, barcode: v.barcode, product_barcode: v.product_barcode, price_cents: v.price_cents, qty: v.qty, available: v.available, reserved: v.reserved, photo_id: v.photo_id })));
 }));
-/** `scope` : store (par défaut), equipe, stock (les deux) ou tous (école comprise, pour préparer une commande fournisseur). */
-const stockScope = (req: any): T.StockScope => (['store', 'equipe', 'stock', 'tous'].includes(String(req.query.scope)) ? (String(req.query.scope) as T.StockScope) : 'store');
 store.get('/store/stock', STOCK, ah(async (req, res) => {
-  const st = await settings(req); const rows = T.byProduct(await T.stockVariants(cid(req), st.near_min_pct, { productId: qs.int(req.query.product), categoryId: qs.int(req.query.category), all: req.query.all === '1', scope: stockScope(req) }), st.near_min_pct); const supplier = qs.int(req.query.supplier);
+  const st = await settings(req); const rows = T.byProduct(await T.stockVariants(cid(req), st.near_min_pct, { productId: qs.int(req.query.product), categoryId: qs.int(req.query.category), all: req.query.all === '1', scope: scopeParam(req) }), st.near_min_pct); const supplier = qs.int(req.query.supplier);
   res.json(supplier ? rows.filter((r) => r.supplier_id === supplier) : rows);
 }));
 store.get('/store/replenishment', STOCK, ah(async (req, res) => {
-  const st = await settings(req); const rows = T.replenishment(T.byProduct(await T.stockVariants(cid(req), st.near_min_pct, { categoryId: qs.int(req.query.category), scope: 'stock' }), st.near_min_pct), st.near_min_pct); const supplier = qs.int(req.query.supplier);
+  const st = await settings(req); const rows = T.replenishment(T.byProduct(await T.stockVariants(cid(req), st.near_min_pct, { categoryId: qs.int(req.query.category), scope: scopeParam(req) ?? 'tous' }), st.near_min_pct), st.near_min_pct); const supplier = qs.int(req.query.supplier);
   res.json(supplier ? rows.filter((r) => r.supplier_id === supplier) : rows);
 }));
 store.get('/store/alerts', requirePerm('store.read'), ah(async (req, res) => {
@@ -180,7 +178,7 @@ store.get('/store/alerts', requirePerm('store.read'), ah(async (req, res) => {
 
 // ------------------------------------------------------------ Registre des mouvements
 store.get('/store/moves', requireAny('store.stock', 'store.manage', 'store.finance.read', 'store.validate'), ah(async (req, res) => {
-  res.json(await moveList(pool, cid(req), { from: qs.date(req.query.from), to: qs.date(req.query.to), type: qs.text(req.query.type), direction: qs.text(req.query.direction), product_id: qs.int(req.query.product), variant_id: qs.int(req.query.variant), category_id: qs.int(req.query.category), q: qs.text(req.query.q), forced: req.query.forced === '1' }, page(req)));
+  res.json(await moveList(pool, cid(req), { from: qs.date(req.query.from), to: qs.date(req.query.to), type: qs.text(req.query.type), direction: qs.text(req.query.direction), product_id: qs.int(req.query.product), variant_id: qs.int(req.query.variant), category_id: qs.int(req.query.category), q: qs.text(req.query.q), forced: req.query.forced === '1', space: DEST_KEYS.find((k) => k === scopeParam(req)) }, page(req)));
 }));
 store.post('/store/moves', requirePerm('store.stock'), action(z.object({ variant_id: zId, type: z.enum(['reintegration', 'defectueux', 'perte', 'echantillon', 'don']), qty: zQty, reason: zReason, doc_ref: opt(zText(60)), date: opt(zDate), force_note: zNote, client_ref: zRef }), async (x, d) => {
   const load = async (n: number) => (await all(x.c, `${MOVE_SQL} WHERE m.id=$1`, [n]))[0]; return (await once(x, d.client_ref, 'store_moves', load, async () => load((await I.manualMove(x, d)).id))).row;
@@ -191,7 +189,7 @@ const SEE_INV = requireAny('store.stock', 'store.manage', 'store.finance.read', 
 const inv = (x: Ctx, n: any) => inventoryDetail(x.c, x.clubId, n);
 store.get('/store/inventories', SEE_INV, ah(async (req, res) => { res.json(await inventoryList(pool, cid(req))); }));
 store.get('/store/inventories/:id', SEE_INV, ah(async (req, res) => { res.json(await inventoryDetail(pool, cid(req), id(req))); }));
-store.post('/store/inventories', requirePerm('store.stock'), action(z.object({ kind: z.enum(['ouverture', 'physique']), label: opt(zText(120)), inventory_date: opt(zDate), scope: z.object({ all: z.boolean().optional(), category_ids: ids, product_ids: ids, variant_ids: ids }) }), async (x, d) => inv(x, (await I.createInventory(x, d)).id), { status: 201 }));
+store.post('/store/inventories', requirePerm('store.stock'), action(z.object({ kind: z.enum(['ouverture', 'physique']), label: opt(zText(120)), inventory_date: opt(zDate), scope: z.object({ space: opt(zSpace), all: z.boolean().optional(), category_ids: ids, product_ids: ids, variant_ids: ids }) }), async (x, d) => inv(x, (await I.createInventory(x, d)).id), { status: 201 }));
 store.put('/store/inventories/:id', requirePerm('store.stock'), action(z.object({ label: opt(zText(120)), inventory_date: zDate.optional() }), async (x, d, req) => { await I.updateInventory(x, req.params.id, d); return inv(x, req.params.id); }));
 store.put('/store/inventories/:id/counts', requirePerm('store.stock'), action(z.object({ rows: z.array(z.object({ variant_id: zId, counted_qty: z.number().int().min(0).max(1000000).nullable(), justification: opt(zText(300)), unit_cost_cents: opt(zMoney) })).min(1).max(2000) }), async (x, d, req) => { await I.saveCounts(x, req.params.id, d.rows); return inv(x, req.params.id); }));
 const step = (path: string, perm: any, schema: any, fn: (x: Ctx, n: any, d: any) => Promise<any>) => store.post(`/store/inventories/:id/${path}`, requirePerm(perm), action<any>(schema, async (x, d, req) => { await fn(x, req.params.id, d); return inv(x, req.params.id); }, { stock: true }));

@@ -2,11 +2,13 @@
 const ic = { box: 'M4 7l8-4 8 4v10l-8 4-8-4V7zm0 0l8 4 8-4M12 11v10' };
 export const STORE_TABS: { key: string; label: string; title: string; any: string[]; icon: string }[] = [
   { key: '', label: 'Tableau de bord du Store', title: 'Tableau de bord du Store', any: ['store.read'], icon: 'M4 10l1-5h14l1 5M5 10v10h14V10M4 10h16M10 20v-6h4v6' },
+  { key: 'espaces', label: 'Espaces de stock', title: 'Les quatre espaces de stock', any: ['store.equip', 'store.stock', 'store.manage', 'store.finance.read', 'store.validate', 'store.purchase'], icon: 'M4 4h7v7H4V4zm9 0h7v7h-7V4zM4 13h7v7H4v-7zm9 0h7v7h-7v-7z' },
   { key: 'catalogue', label: 'Catalogue des produits', title: 'Catalogue des produits', any: ['store.read'], icon: 'M8 4l4 2 4-2 5 4-3 3-1-1v10H7V10l-1 1-3-3 5-4z' },
   { key: 'stock', label: 'Gestion du stock', title: 'Gestion du stock', any: ['store.stock', 'store.manage', 'store.purchase', 'store.finance.read', 'store.validate'], icon: ic.box },
   { key: 'mouvements', label: 'Entrées et sorties', title: 'Entrées et sorties de stock', any: ['store.stock', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M7 4v14m-3-3l3 3 3-3M17 20V6m-3 3l3-3 3 3' },
+  { key: 'transferts', label: 'Transferts', title: 'Transferts entre espaces', any: ['store.equip', 'store.stock', 'store.manage', 'store.finance.read', 'store.validate', 'store.purchase'], icon: 'M4 8h13l-3-3m3 3l-3 3M20 16H7l3-3m-3 3l3 3' },
   { key: 'achats', label: 'Achats et fournisseurs', title: 'Achats et fournisseurs', any: ['store.purchase', 'store.finance.read', 'store.validate', 'store.pay', 'store.stock'], icon: 'M3 6h11v10H3V6zm11 4h4l3 3v3h-7v-6zM7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z' },
-  { key: 'equipements', label: 'Équipements et dotations', title: 'Équipements et dotations', any: ['store.equip', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M8 4l4 3 4-3 4 4-3 3v9H7v-9L4 8l4-4zm4 7v5m-2.5-2.5h5' },
+  { key: 'equipements', label: 'Distributions', title: 'Distributions d’équipements', any: ['store.equip', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M8 4l4 3 4-3 4 4-3 3v9H7v-9L4 8l4-4zm4 7v5m-2.5-2.5h5' },
   { key: 'ventes', label: 'Ventes', title: 'Gestion des ventes', any: ['store.sell', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3zm3 5h6m-6 4h6' },
   { key: 'commandes', label: 'Commandes clients', title: 'Commandes des clients', any: ['store.sell', 'store.manage', 'store.stock', 'store.finance.read'], icon: 'M8 4h8v3H8V4zM6 6H5v14h14V6h-1M9 12l2 2 4-4' },
   { key: 'clients', label: 'Clients', title: 'Clients du Store', any: ['store.manage'], icon: 'M12 11a4 4 0 100-8 4 4 0 000 8zM5 21c0-4 3-7 7-7s7 3 7 7' },

@@ -1,11 +1,11 @@
 // Store : produits et variantes (taille, couleur, modèle), cycle de vie des fiches, clients.
 // Une fiche ne porte jamais de quantité saisie : les quantités viennent uniquement du registre des mouvements.
 import { HttpError, audit } from './http.js';
-import { DESTINATIONS, type Destination } from './store-core.js';
-import { all, nextCustomerCode, one, type Ctx } from './store.js';
+import { type Destination } from './store-core.js';
+import { all, nextCustomerCode, one, variantIn, type Ctx } from './store.js';
 
 // ------------------------------------------------------------ Produits
-export interface VariantIn { size_id?: number | null; color?: string | null; model?: string | null; barcode?: string | null; sale_price_cents?: number | null; min_stock?: number | null; max_stock?: number | null; active?: boolean }
+export interface VariantIn { size_id?: number | null; color?: string | null; model?: string | null; barcode?: string | null; sale_price_cents?: number | null; min_stock?: number | null; max_stock?: number | null; active?: boolean; space?: Destination }
 export interface ProductIn {
   sku?: string | null; name: string; description?: string | null; category_id: number; subcategory_id?: number | null; barcode?: string | null; supplier_id?: number | null;
   purchase_price_cents?: number | null; sale_price_cents: number; min_stock?: number | null; max_stock?: number | null; status?: 'actif' | 'inactif'; destination?: Destination; school_kind?: 'tenue' | 'materiel';
@@ -43,7 +43,7 @@ export async function createProduct(x: Ctx, d: ProductIn, variants: VariantIn[])
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
     [x.clubId, sku, d.name.trim(), clean(d.description), d.category_id, d.subcategory_id ?? null, clean(d.barcode), d.supplier_id ?? null, d.purchase_price_cents ?? null, d.sale_price_cents, d.min_stock ?? null, d.max_stock ?? null, d.status ?? 'actif', x.userId, d.destination ?? 'store', d.school_kind ?? 'materiel']))!;
   const list = variants.length ? variants : [{}];   // produit sans taille ni couleur : une variante unique
-  for (const v of list) await insertVariant(x, p.id, v);
+  for (const v of list) await insertVariant(x, p.id, { space: p.destination, ...v });
   await audit(x.req, 'create', 'store_products', p.id, null, { ...p, variantes: list.length }, null, x.c as any);
   return p;
 }
@@ -55,50 +55,60 @@ export async function lockProduct(x: Ctx, id: any, allowDeleted = false) {
 export async function updateProduct(x: Ctx, id: any, d: ProductIn) {
   const p = await lockProduct(x, id); if (p.archived_at) throw new HttpError(409, 'Produit archivé : restaurez-le avant de le modifier.');
   const destination = d.destination ?? p.destination;
-  // le stock, les dépenses et le résultat déjà enregistrés dépendent de la destination : elle est figée dès le premier document
-  if (destination !== p.destination) for (const v of await all(x.c, 'SELECT id FROM store_variants WHERE product_id=$1', [p.id])) if (await variantUsed(x, v.id)) throw new HttpError(409, `Ce produit a déjà servi comme « ${DESTINATIONS[p.destination as Destination]} » : sa destination ne peut plus changer. Créez un autre produit.`);
   await checkProduct(x, { ...d, destination }, p.id);
   const sku = clean(d.sku)?.toUpperCase() ?? p.sku;
   if (sku !== p.sku && (await one(x.c, 'SELECT 1 FROM store_products WHERE club_id=$1 AND upper(sku)=$2 AND id<>$3', [x.clubId, sku, p.id]))) throw new HttpError(409, `La référence ${sku} est déjà utilisée.`);
   const row = (await one(x.c, `UPDATE store_products SET sku=$2,name=$3,description=$4,category_id=$5,subcategory_id=$6,barcode=$7,supplier_id=$8,purchase_price_cents=$9,sale_price_cents=$10,min_stock=$11,max_stock=$12,status=$13,destination=$14,school_kind=$15,updated_at=now() WHERE id=$1 RETURNING *`,
     [p.id, sku, d.name.trim(), clean(d.description), d.category_id, d.subcategory_id ?? null, clean(d.barcode), d.supplier_id ?? null, d.purchase_price_cents ?? null, d.sale_price_cents, d.min_stock ?? null, d.max_stock ?? null, d.status ?? p.status, destination, d.school_kind ?? p.school_kind]))!;
-  await audit(x.req, 'update', 'store_products', p.id, p, row, null, x.c as any);
+  // nouvel espace principal : l'article y est présent (à zéro) ; les lignes de stock déjà utilisées dans l'ancien espace y restent
+  if (destination !== p.destination) for (const v of await all(x.c, 'SELECT id FROM store_variants WHERE product_id=$1 AND space=$2', [p.id, p.destination])) { await variantIn(x, v.id, destination); if (!(await variantUsed(x, v.id))) await x.c.query('DELETE FROM store_variants WHERE id=$1', [v.id]); }
+  // l'identifiant ne change jamais : seule l'appellation change, et l'ancienne reste retrouvable
+  if (row.name !== p.name || row.sku !== p.sku) {
+    await x.c.query('INSERT INTO store_product_names(club_id,product_id,old_name,new_name,old_sku,new_sku,changed_by,user_label) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [x.clubId, p.id, p.name, row.name, p.sku, row.sku, x.userId, x.userLabel]);
+    await renameSchoolItems(x, p.id);
+  }
+  await audit(x.req, row.name !== p.name ? 'renommage' : 'update', 'store_products', p.id, p, row, null, x.c as any);
   return row;
 }
 
+/** Désignation des fiches « équipement » de l'école reliées au produit : toujours celle du catalogue. */
+const renameSchoolItems = (x: Ctx, productId: number) => x.c.query(`UPDATE school_items i SET designation=left(concat_ws(' ', p.name, NULLIF(v.color,''), NULLIF(v.model,'')), 120) FROM store_variants v JOIN store_products p ON p.id=v.product_id WHERE i.variant_id=v.id AND v.product_id=$1`, [productId]);
 async function checkVariant(x: Ctx, productId: number, d: VariantIn, id: number | null) {
   if (d.size_id != null && !(await one(x.c, 'SELECT 1 FROM store_sizes WHERE id=$1 AND club_id=$2', [d.size_id, x.clubId]))) throw new HttpError(400, 'Taille inconnue.');
   if (d.min_stock != null && d.max_stock != null && d.max_stock < d.min_stock) throw new HttpError(400, 'Le stock maximum doit être supérieur ou égal au stock minimum.');
-  if (await one(x.c, `SELECT 1 FROM store_variants WHERE product_id=$1 AND COALESCE(size_id,0)=$2 AND lower(color)=lower($3) AND lower(model)=lower($4) AND id<>$5`, [productId, d.size_id ?? 0, clean(d.color) ?? '', clean(d.model) ?? '', id ?? 0])) throw new HttpError(409, 'Cette combinaison taille / couleur / modèle existe déjà pour ce produit.');
+  if (await one(x.c, `SELECT 1 FROM store_variants WHERE product_id=$1 AND COALESCE(size_id,0)=$2 AND lower(color)=lower($3) AND lower(model)=lower($4) AND id<>$5 AND space=$6`, [productId, d.size_id ?? 0, clean(d.color) ?? '', clean(d.model) ?? '', id ?? 0, d.space ?? 'store'])) throw new HttpError(409, 'Cette combinaison taille / couleur / modèle existe déjà pour ce produit.');
   await assertFreeBarcode(x, clean(d.barcode), { variantId: id });
 }
 async function insertVariant(x: Ctx, productId: number, d: VariantIn) {
   await checkVariant(x, productId, d, null);
-  return (await one(x.c, 'INSERT INTO store_variants(club_id,product_id,size_id,color,model,barcode,sale_price_cents,min_stock,max_stock,active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
-    [x.clubId, productId, d.size_id ?? null, clean(d.color) ?? '', clean(d.model) ?? '', clean(d.barcode), d.sale_price_cents ?? null, d.min_stock ?? null, d.max_stock ?? null, d.active ?? true]))!;
+  return (await one(x.c, 'INSERT INTO store_variants(club_id,product_id,size_id,color,model,barcode,sale_price_cents,min_stock,max_stock,active,space) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *',
+    [x.clubId, productId, d.size_id ?? null, clean(d.color) ?? '', clean(d.model) ?? '', clean(d.barcode), d.sale_price_cents ?? null, d.min_stock ?? null, d.max_stock ?? null, d.active ?? true, d.space ?? 'store']))!;
 }
 export async function addVariant(x: Ctx, productId: any, d: VariantIn) {
   const p = await lockProduct(x, productId); if (p.archived_at) throw new HttpError(409, 'Produit archivé : restaurez-le d’abord.');
   // la variante unique créée par défaut et jamais utilisée est remplacée par la première vraie variante
   const only = await all(x.c, 'SELECT * FROM store_variants WHERE product_id=$1', [p.id]);
-  const v = await insertVariant(x, p.id, d);
+  const v = await insertVariant(x, p.id, { ...d, space: d.space ?? p.destination });
   if (only.length === 1 && only[0].size_id == null && !only[0].color && !only[0].model && !(await variantUsed(x, only[0].id))) await x.c.query('DELETE FROM store_variants WHERE id=$1', [only[0].id]);
   await audit(x.req, 'create', 'store_variants', v.id, null, { ...v, produit: p.sku }, null, x.c as any);
   return v;
 }
 export async function updateVariant(x: Ctx, id: any, d: VariantIn) {
   const v = await one(x.c, 'SELECT * FROM store_variants WHERE id=$1 AND club_id=$2 FOR UPDATE', [id, x.clubId]); if (!v) throw new HttpError(404, 'Variante introuvable.');
-  const moved = (d.size_id ?? null) !== v.size_id || (clean(d.color) ?? '') !== v.color || (clean(d.model) ?? '') !== v.model;
-  // changer la taille d'une variante qui a déjà servi fausserait l'historique des ventes et des mouvements
-  if (moved && (await variantUsed(x, v.id))) throw new HttpError(409, 'Cette variante a déjà des mouvements : sa taille, sa couleur et son modèle ne peuvent plus changer. Créez une nouvelle variante.');
-  await checkVariant(x, v.product_id, d, v.id);
+  const identity = [d.size_id ?? null, clean(d.color) ?? '', clean(d.model) ?? ''] as const; const moved = identity[0] !== v.size_id || identity[1] !== v.color || identity[2] !== v.model;
+  const family = moved ? await all(x.c, 'SELECT id, space FROM store_variants WHERE product_id=$1 AND COALESCE(size_id,0)=$2 AND lower(color)=lower($3) AND lower(model)=lower($4) ORDER BY id FOR UPDATE', [v.product_id, v.size_id ?? 0, v.color, v.model]) : [v];
+  // corriger l'intitulé d'une couleur ou d'un modèle est permis ; changer la taille d'un article déjà utilisé fausserait l'historique
+  if (identity[0] !== v.size_id) for (const f of family) if (await variantUsed(x, f.id)) throw new HttpError(409, 'Cet article a déjà des mouvements : sa taille ne peut plus changer. Créez une variante dans la bonne taille, l’historique de celle-ci est conservé.');
+  for (const f of family) await checkVariant(x, v.product_id, { ...d, space: f.space }, f.id);
+  if (moved) await x.c.query('UPDATE store_variants SET size_id=$2, color=$3, model=$4 WHERE id = ANY($1::int[])', [family.map((f) => f.id), ...identity]);
   const row = (await one(x.c, 'UPDATE store_variants SET size_id=$2,color=$3,model=$4,barcode=$5,sale_price_cents=$6,min_stock=$7,max_stock=$8,active=$9 WHERE id=$1 RETURNING *',
     [v.id, d.size_id ?? null, clean(d.color) ?? '', clean(d.model) ?? '', clean(d.barcode), d.sale_price_cents ?? null, d.min_stock ?? null, d.max_stock ?? null, d.active ?? v.active]))!;
+  if (moved) await renameSchoolItems(x, v.product_id);
   await audit(x.req, 'update', 'store_variants', v.id, v, row, null, x.c as any);
   return row;
 }
 const USES = ['store_moves', 'store_sale_lines', 'store_order_lines', 'store_purchase_order_lines', 'store_reception_lines', 'store_return_lines', 'store_inventory_lines', 'store_issue_lines'];
-async function variantUsed(x: Ctx, id: number) { for (const t of USES) if (await one(x.c, `SELECT 1 FROM ${t} WHERE variant_id=$1 LIMIT 1`, [id])) return true; return false; }
+async function variantUsed(x: Ctx, id: number) { if (await one(x.c, 'SELECT 1 FROM store_transfer_lines WHERE from_variant_id=$1 OR to_variant_id=$1 LIMIT 1', [id])) return true; for (const t of USES) if (await one(x.c, `SELECT 1 FROM ${t} WHERE variant_id=$1 LIMIT 1`, [id])) return true; return false; }
 export async function deleteVariant(x: Ctx, id: any) {
   const v = await one(x.c, 'SELECT v.*, (SELECT COUNT(*)::int FROM store_variants o WHERE o.product_id=v.product_id) n FROM store_variants v WHERE v.id=$1 AND v.club_id=$2', [id, x.clubId]); if (!v) throw new HttpError(404, 'Variante introuvable.');
   if (v.n === 1) throw new HttpError(409, 'Un produit garde au moins une variante.');

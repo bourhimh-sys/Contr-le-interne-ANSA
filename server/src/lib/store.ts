@@ -14,7 +14,7 @@
 import type { Request } from 'express';
 import { HttpError, assertPeriodOpen } from './http.js';
 import { todayCasablanca } from './kpi-core.js';
-import { enterStock, exitStock, moveLabel, MOVE_TYPES, VALUATION_LABELS, type MoveType, type Valuation } from './store-core.js';
+import { enterStock, exitStock, moveLabel, MOVE_TYPES, VALUATION_LABELS, type MoveType, type Space, type Valuation } from './store-core.js';
 
 export type Db = { query: (sql: string, p?: any[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 export const one = async <T = any>(c: Db, sql: string, p: any[] = []): Promise<T | undefined> => (await c.query(sql, p)).rows[0];
@@ -28,7 +28,7 @@ export const withLabel = (name: string, variant?: string | null) => (variant ? `
 
 export interface StoreSettings {
   club_id: number; store_name: string; department_id: number; revenue_category_id: number; purchase_category_id: number; cash_account_id: number;
-  valuation: Valuation; team_category_id: number | null; team_department_id: number | null; default_vat_rate: number; near_min_pct: number; seller_max_discount_pct: number; separation_duties: boolean; receipt_footer: string | null; created_at: any;
+  valuation: Valuation; team_category_id: number | null; team_department_id: number | null; default_vat_rate: number; youth_category_id: number | null; youth_department_id: number | null; allow_forced_exit: boolean; near_min_pct: number; seller_max_discount_pct: number; separation_duties: boolean; receipt_footer: string | null; created_at: any;
 }
 
 // ------------------------------------------------------------ Paramétrage initial (explicite, par l'administrateur)
@@ -87,7 +87,12 @@ export async function setupStore(c: Db, clubId: number, userId: number, o: Setup
   if (!(await one(c, 'SELECT 1 FROM store_settings WHERE club_id=$1', [clubId]))) {
     await c.query(`INSERT INTO store_settings(club_id,department_id,revenue_category_id,purchase_category_id,cash_account_id,valuation,receipt_footer,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [clubId, dep!.id, revCat, buyCat, cash!.id, o.valuation ?? 'cmp', 'Merci pour votre soutien au club. Échange possible sur présentation de ce ticket.', userId]);
+    await c.query(`UPDATE store_settings SET team_department_id=(SELECT id FROM departments WHERE club_id=$1 AND name='Équipe première'), youth_department_id=(SELECT id FROM departments WHERE club_id=$1 AND name='Formation') WHERE club_id=$1`, [clubId]);
     created.push('paramètres du Store');
+  }
+  for (const [name, a, b] of [['U14', 13, 14], ['U16', 15, 16], ['U18', 17, 18]] as const) {
+    const r = await one(c, `INSERT INTO youth_categories(club_id,name,age_min,age_max,department_id) SELECT $1,$2,$3,$4,(SELECT youth_department_id FROM store_settings WHERE club_id=$1) ON CONFLICT (club_id,name) DO NOTHING RETURNING id`, [clubId, name, a, b]);
+    if (r) created.push(`catégorie de jeunes ${name}`);
   }
   return created;
 }
@@ -121,7 +126,7 @@ export async function once<T extends { id: number }>(x: Ctx, key: string | null 
 }
 
 const DOCS = {
-  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3], dotation: ['DOT', 4],
+  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3], dotation: ['DOT', 4], transfert: ['TRF', 4],
 } as const;
 /** Numéro de document : PRÉFIXE-AAAA-00001, continu par club et par année, jamais réutilisé. */
 export async function nextNo(x: Ctx, kind: keyof typeof DOCS, date = x.today) {
@@ -162,7 +167,7 @@ export async function usableMethod(x: Ctx, methodId: number, date: string) {
 
 // ------------------------------------------------------------ Variantes et disponibilité
 export const VARIANT_SELECT = `SELECT v.*, p.sku, p.name product_name, p.status product_status, p.archived_at, p.deleted_at, p.sale_price_cents product_price_cents,
-    COALESCE(v.sale_price_cents, p.sale_price_cents) price_cents, p.purchase_price_cents, p.min_stock product_min, p.max_stock product_max, p.category_id, p.supplier_id, p.destination, p.school_kind,
+    COALESCE(v.sale_price_cents, p.sale_price_cents) price_cents, p.purchase_price_cents, p.min_stock product_min, p.max_stock product_max, p.category_id, p.supplier_id, v.space destination, p.destination main_space, p.school_kind,
     ${VLABEL} variant_label
   FROM store_variants v JOIN store_products p ON p.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id`;
 /** Variantes verrouillées dans l'ordre des identifiants (jamais d'interblocage) ; erreur si l'une n'appartient pas au Store du club. */
@@ -188,7 +193,8 @@ export interface Lack { name: string; available: number; requested: number; rese
 export function forceNote(x: Ctx, note: string | null | undefined, lacking: Lack[]) {
   if (!lacking.length) return null;
   const text = lacking.map((l) => `${l.name} : ${l.available} disponible(s)${l.reserved ? ` (${l.reserved} réservé(s) par des commandes clients)` : ''}, ${l.requested} demandé(s)`).join(' ; ');
-  if (!x.isAdmin) throw new HttpError(409, `Stock insuffisant — ${text}.`, { code: 'stock_insuffisant', lines: lacking, can_force: false });
+  // par défaut aucun stock ne devient négatif ; l'administrateur peut rétablir l'exception justifiée dans les paramètres
+  if (!x.isAdmin || !x.st.allow_forced_exit) throw new HttpError(409, `Stock insuffisant — ${text}.`, { code: 'stock_insuffisant', lines: lacking, can_force: false });
   if (!note || note.trim().length < 10) throw new HttpError(409, `Stock insuffisant — ${text}. Seul l’administrateur peut autoriser cette sortie, avec une justification (10 caractères minimum).`, { code: 'stock_insuffisant', lines: lacking, can_force: true });
   return note.trim();
 }
@@ -197,7 +203,7 @@ export function forceNote(x: Ctx, note: string | null | undefined, lacking: Lack
 export interface MoveInput {
   variantId: number; type: MoveType; qty: number;             // quantité positive ; le sens vient du type
   reason: string; date?: string;
-  doc?: { type: 'vente' | 'reception' | 'retour' | 'inventaire' | 'sortie' | 'entree' | 'dotation'; id?: number | null; ref?: string | null };
+  doc?: { type: 'vente' | 'reception' | 'retour' | 'inventaire' | 'sortie' | 'entree' | 'dotation' | 'transfert'; id?: number | null; ref?: string | null };
   cost?: number;                                              // entrée : coût total ; retour au fournisseur : coût d'origine à reprendre
   force?: string | null;                                      // justification de l'administrateur (sortie supérieure au stock ou aux quantités libres)
   layerMoveId?: number | null;                                // retour au fournisseur (FIFO) : lot à reprendre
@@ -209,7 +215,6 @@ export async function applyMove(x: Ctx, m: MoveInput): Promise<MoveResult> {
   if (!Number.isInteger(m.qty) || m.qty <= 0) throw new HttpError(400, 'Quantité invalide.');
   await assertPeriodOpen(clubId, date, c as any);
   const v = (await lockVariants(x, [m.variantId])).get(m.variantId)!;
-  if (v.destination === 'ecole') throw new HttpError(409, `« ${variantName(v)} » est destiné à l’école de loisirs : son stock se gère dans le module École (Équipements).`);
   const layers = st.valuation === 'fifo' ? (await all(c, 'SELECT id, qty_left qty, value_left_cents value, move_id FROM store_layers WHERE variant_id=$1 AND qty_left > 0 ORDER BY id', [v.id])) : undefined;
   const s = { qty: v.stock_qty as number, value: v.stock_value_cents as number, layers };
   let cost = 0, adjust = 0, change = 0, qty = 0, value = 0, forced: string | null = null, newLayer: { qty: number; value: number } | null = null;
@@ -234,7 +239,29 @@ export async function applyMove(x: Ctx, m: MoveInput): Promise<MoveResult> {
   const last = ['reception', 'achat', 'ouverture'].includes(m.type) && m.qty > 0 ? Math.round(cost / m.qty) : null;
   await c.query('UPDATE store_variants SET stock_qty=$2, stock_value_cents=$3, last_cost_cents=COALESCE($4, last_cost_cents) WHERE id=$1', [v.id, qty, value, last]);
   if (newLayer && st.valuation === 'fifo') await c.query('INSERT INTO store_layers(club_id,variant_id,move_id,entered_on,qty_in,qty_left,value_left_cents) VALUES ($1,$2,$3,$4,$5,$5,$6)', [clubId, v.id, mv.id, date, newLayer.qty, newLayer.value]);
+  if (v.destination === 'ecole') await syncSchoolItem(x, { ...v, last_cost_cents: last ?? v.last_cost_cents }, qty > 0 ? Math.round(value / qty) : last);
   return { id: mv.id, number, cost_cents: cost, adjust_cents: adjust, stock_after: qty };
+}
+/** Fiche « équipement » du module École correspondant à une ligne de stock de l'espace École : créée si besoin, coût et désignation à jour. Le stock, lui, est lu dans le registre. */
+export async function syncSchoolItem(x: Ctx, v: any, unit: number | null) {
+  const name = [v.product_name, v.color, v.model].filter(Boolean).join(' ').slice(0, 120); const size = v.size_id ? (await one(x.c, 'SELECT label FROM store_sizes WHERE id=$1', [v.size_id]))?.label ?? null : null;
+  const item = await one(x.c, 'SELECT id FROM school_items WHERE variant_id=$1', [v.id]);
+  if (item) { await x.c.query('UPDATE school_items SET designation=$2, unit_cost_cents=COALESCE($3, unit_cost_cents) WHERE id=$1', [item.id, name, unit]); return item.id as number; }
+  let ref = [v.sku, v.color, v.model].filter(Boolean).join('-').toUpperCase().slice(0, 40);
+  if (await one(x.c, 'SELECT 1 FROM school_items WHERE club_id=$1 AND reference=$2 AND size IS NOT DISTINCT FROM $3', [x.clubId, ref, size])) ref = `${ref.slice(0, 30)}-${v.id}`;
+  return (await one(x.c, 'INSERT INTO school_items(club_id,reference,designation,kind,size,unit_cost_cents,variant_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [x.clubId, ref, name, v.school_kind, size, unit, v.id]))!.id as number;
+}
+/** Ligne de stock du même article (produit, taille, couleur, modèle) dans un espace donné ; null si l'article n'y a jamais été placé. */
+export async function siblingIn(x: Ctx, variantId: number, space: Space): Promise<{ id: number; active: boolean } | null> {
+  const v = await one(x.c, 'SELECT * FROM store_variants WHERE id=$1 AND club_id=$2', [variantId, x.clubId]); if (!v) throw new HttpError(400, 'Produit ou variante inconnu(e).');
+  return (await one(x.c, 'SELECT id, active FROM store_variants WHERE product_id=$1 AND space=$2 AND COALESCE(size_id,0)=$3 AND lower(color)=lower($4) AND lower(model)=lower($5)', [v.product_id, space, v.size_id ?? 0, v.color, v.model])) ?? null;
+}
+/** Comme siblingIn, mais la ligne de stock est créée à zéro si besoin : même produit, même historique, nouvel espace. */
+export async function variantIn(x: Ctx, variantId: number, space: Space): Promise<number> {
+  const same = await siblingIn(x, variantId, space); if (same) { if (!same.active) await x.c.query('UPDATE store_variants SET active=TRUE WHERE id=$1', [same.id]); return same.id; }
+  const v = (await one(x.c, 'SELECT v.*, p.sale_price_cents product_price, p.name FROM store_variants v JOIN store_products p ON p.id=v.product_id WHERE v.id=$1', [variantId]))!;
+  if (space === 'store' && !(v.sale_price_cents ?? v.product_price)) throw new HttpError(409, `« ${v.name} » n’a pas de prix de vente : indiquez-le sur sa fiche avant de le placer dans le Store des fans.`);
+  return (await one(x.c, 'INSERT INTO store_variants(club_id,product_id,space,size_id,color,model,last_cost_cents) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [x.clubId, v.product_id, space, v.size_id, v.color, v.model, v.last_cost_cents]))!.id as number;
 }
 /** Annulation d'une entrée : reprise à son coût d'origine (le coût moyen des autres produits redevient ce qu'il était), si le stock le permet. */
 function takeBack(s: { qty: number; value: number; layers?: any[] }, q: number, cost: number, moveId?: number | null) {

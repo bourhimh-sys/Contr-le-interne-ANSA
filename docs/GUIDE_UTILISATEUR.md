@@ -303,7 +303,7 @@ Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de
 **Ventes > Nouvelle vente** : touchez un produit puis sa taille, ou scannez le code-barres. Ajoutez au besoin une remise, un client, plusieurs modes de paiement ou un avoir. La somme remise par le client donne la monnaie à rendre.
 **Valider la vente** sort les articles du stock, enregistre la recette du club et propose le ticket PDF. Le nom du client est facultatif, sauf pour une vente à crédit.
 
-- Quantité supérieure au stock : refusée. Seul l'administrateur peut l'autoriser, avec une justification.
+- Quantité supérieure au stock : refusée. Un réglage des **Paramètres du Store**, désactivé au départ, permet à l'administrateur de faire une exception justifiée.
 - Remise au-delà du plafond et vente à crédit : réservées au responsable du Store.
 - Annulation : depuis le **Journal des ventes**, avec un motif, par une autre personne que le vendeur.
 
@@ -313,16 +313,16 @@ Une commande **confirmée** réserve le stock sans le sortir. **Remettre au clie
 
 ### Acheter
 
-1. **Achats et fournisseurs > Nouvelle commande** : ajoutez les modèles, saisissez les quantités sous chaque taille, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
+1. **Achats et fournisseurs > Nouvelle commande** : **+ Ajouter un article** pour chaque ligne (produit, taille, couleur, espace, quantité, prix, remise), ou la vue **Grille de tailles** pour saisir un modèle entier. Joignez le devis si besoin, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
 2. Une autre personne habilitée (président, directeur, responsable du Store) **valide**. Une fois la commande passée au fournisseur, la dépense est engagée dans les finances.
 3. Le magasinier **réceptionne** : quantités acceptées et refusées, en une ou plusieurs fois. Le stock n'augmente qu'à la **validation** de la réception.
 4. Enregistrez la facture ; le responsable financier enregistre les paiements.
 
 Pour un achat immédiat sans commande, utilisez **Achat direct**.
 
-Une même commande peut mêler des articles à vendre, des équipements pour les équipes et des articles pour l'école. Pour saisir le bon d'un équipementier :
+Une même commande peut servir les quatre espaces : chaque ligne indique le sien. Pour saisir le bon d'un équipementier :
 
-- **Produits** : créez-les une fois dans le catalogue, avec leur **destination**. Les tailles 3XL et 6 à 18 ans s'ajoutent en un clic dans **Paramètres du Store**.
+- **Produits** : créez-les une fois dans le catalogue, avec leur **espace principal**. Les tailles 3XL et 6 à 18 ans s'ajoutent en un clic dans **Paramètres du Store**.
 - **Prix et TVA** : choisissez « Prix hors taxes, TVA 20 % » pour saisir les prix du bon. Le total TTC est calculé.
 - **Délai** : indiquez-le sur la ligne s'il diffère de celui de la commande.
 - **Offert** : cochez la case pour les articles gratuits. Ils entrent en stock sans coût.
@@ -330,14 +330,30 @@ Une même commande peut mêler des articles à vendre, des équipements pour les
 - **Tailles à préciser** : commandez le total dans une taille, puis utilisez **Répartir les tailles** sur la commande. Le montant ne change pas.
 - **Enregistrer un versement** : un seul paiement, réparti automatiquement entre les dépenses du Store, des équipes et de l'école.
 
-### Équipements et dotations
+**Supprimer une commande annulée** : lien **Supprimer** dans la liste. Une commande liée à du stock ou à une dépense ne se supprime pas ; l'application propose de l'archiver. L'administrateur peut restaurer une commande supprimée depuis la **Corbeille**.
 
-- **Remettre des équipements** : à un joueur, un membre du staff ou une équipe. Le bon de remise PDF se fait signer.
-- **Équiper une équipe** : choisissez les articles, puis la taille de chaque joueur. La taille déjà portée est proposée.
-- **Qui a quoi** : ce que chacun détient. Un joueur parti avec des équipements est signalé.
-- **Restitution ou perte** : un article réutilisable revient en stock. Un article hors d'usage ou perdu reste inscrit au nom du joueur.
+### Les quatre espaces de stock
 
-Les équipements ne comptent ni dans les ventes ni dans la marge du Store. Ceux de l'école arrivent dans **École de loisirs > Équipements** et se remettent aux enfants depuis ce module.
+Le stock est séparé en quatre espaces : **Première équipe**, **École de loisir**, **Catégories de jeunes** et **Store des fans**. Un même produit peut être présent dans plusieurs espaces, avec une quantité propre à chacun.
+
+- **Espaces de stock** : vue de tout le club, puis un tableau de bord par espace (stock, entrées, sorties, ruptures, distributions ou ventes) et les centres de coût.
+- **Transferts** : choisissez l'espace d'origine, l'espace d'arrivée, les articles et le motif. Le stock ne bouge qu'à la validation par une autre personne. Le total du club ne change pas.
+- **Catégories de jeunes** : U14, U16 et U18 sont créées. Ajoutez-en d'autres depuis l'espace « Catégories de jeunes ».
+- **École** : si des articles ont été créés auparavant dans le module École, l'espace « École de loisir » propose de les relier avec leur stock.
+
+### Distribuer les équipements
+
+- **Nouvelle distribution** : choisissez l'espace, puis un joueur, un membre du staff, une équipe, une catégorie ou un participant de l'école.
+- **Distribuer à un groupe** : choisissez les articles, puis la taille de chacun. La taille déjà portée est proposée.
+- **Confirmer la réception** : nom de la personne, signature au doigt ou photo du bon signé.
+- **Qui a quoi** : ce que chacun détient. Cliquez sur un nom pour voir tout son historique.
+- **Restitution ou perte** : un article réutilisable revient en stock dans son espace. Un article hors d'usage ou perdu reste inscrit au nom du bénéficiaire.
+
+Une distribution est une sortie de stock, jamais une vente. Elle ne crée pas de nouvelle dépense : l'achat est déjà compté.
+
+### Modifier un produit
+
+**Modifier**, dans le catalogue ou sur la fiche, change le nom, la référence, les prix, le seuil, la couleur ou la photo. Le produit garde son historique et reste retrouvable par son ancien nom. La taille d'un article déjà utilisé ne change pas : créez une variante dans la bonne taille.
 
 ### Retours, échanges, avoirs
 

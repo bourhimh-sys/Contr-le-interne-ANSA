@@ -30,9 +30,25 @@ const TONE: Record<string, Record<string, Tone>> = {
 export function State({ kind, value, children }: { kind: string; value: string; children?: ReactNode }) {
   const { meta } = useStore(); return <Badge tone={TONE[kind]?.[value] ?? 'neutral'}>{children ?? meta.labels[kind]?.[value] ?? value}</Badge>;
 }
-/** À qui l'article est destiné : vente au Store, équipes et staff, ou école de loisirs. */
-export function Destination({ value }: { value: string }) { const { meta } = useStore(); return <Badge tone={value === 'store' ? 'good' : value === 'equipe' ? 'info' : 'warn'}>{meta.labels.destinations[value] ?? value}</Badge>; }
+/** Espace de stock : première équipe, école de loisir, catégories de jeunes ou Store des fans. */
+export function Destination({ value }: { value: string }) { const { meta } = useStore(); return <Badge tone={({ store: 'good', premiere: 'info', jeunes: 'neutral', ecole: 'warn' } as any)[value] ?? 'neutral'}>{meta.labels.destinations[value] ?? value}</Badge>; }
 export const destOptions = (meta: StoreMeta) => Object.entries(meta.labels.destinations).map(([value, l]) => ({ value, label: l as string }));
+/** Choix d'un espace dans les listes : chacun séparément, ou le stock consolidé du club. */
+export const scopeOptions = (meta: StoreMeta) => [{ value: 'tous', label: 'Tout le club' }, ...destOptions(meta)];
+/** Suppression d'une commande annulée : confirmation, corbeille ; si des traces l'empêchent, l'archivage est proposé. */
+export function useDeleteOrder(path: 'purchase-orders' | 'orders') {
+  const ask = useConfirm(); const toast = useToast();
+  const archive = async (o: any) => { try { await api.post(`/store/${path}/${o.id}/archive`); toast(`Commande ${o.number} archivée`); return true; } catch (e) { toast(errorText(e), 'bad'); return false; } };
+  const remove = async (o: any): Promise<boolean> => {
+    const a = await ask({ title: `Supprimer la commande ${o.number} ?`, danger: true, confirmLabel: 'Supprimer', message: 'La commande annulée et ses articles disparaissent de la liste. Le stock, les mouvements et les finances ne changent pas. L’administrateur peut encore la restaurer depuis la corbeille.' }); if (!a.ok) return false;
+    try { await api.post(`/store/${path}/${o.id}/delete`, {}); toast(`Commande ${o.number} supprimée`); return true; }
+    catch (e: any) {
+      const d = e instanceof ApiError ? e.details : null; if (!d?.can_archive) { toast(errorText(e), 'bad'); return false; }
+      const b = await ask({ title: 'Suppression impossible', confirmLabel: 'Archiver la commande', message: e.message }); return b.ok ? archive(o) : false;
+    }
+  };
+  return { remove, archive };
+}
 export const Muted = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cx('text-xs text-ink-500', className)}>{children}</span>;
 export const Notice = ({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warn' | 'bad' | 'good' }) => (
   <div role={tone === 'bad' ? 'alert' : undefined} className={cx('rounded-md border px-3 py-2 text-sm', { info: 'border-sky-200 bg-sky-50 text-sky-900', warn: 'border-amber-200 bg-amber-50 text-amber-900', bad: 'border-red-200 bg-red-50 text-red-900', good: 'border-emerald-200 bg-emerald-50 text-emerald-900' }[tone])}>{children}</div>

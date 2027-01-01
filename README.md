@@ -96,13 +96,14 @@ Tous les noms, montants, seuils et objectifs qu'il contient sont inventés. **Ne
 ## Tests
 
 ```bash
-npm test        # 248 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
+npm test        # 268 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
                 # permissions, isolation entre clubs, budget et versions, opérations validées, persistance,
                 # alertes, import (doublons/erreurs), clôtures, exports PDF/Excel/CSV, journal d'audit,
                 # feuilles de match (texte, colonnes décalées, OCR de scans, noms proches, incohérences, ré-import),
                 # archives (décisions/propositions, confidentialité, recherche sourcée, suivi), migrations sans perte,
                 # Store : calculs CMP / FIFO, ventes simultanées, droits, retours, inventaires, exports, rapprochement financier,
-                # équipements : commande mixte HT / TVA, échéancier, versement réparti, tailles, dotations
+                # équipements : commande mixte HT / TVA, échéancier, versement réparti, tailles, dotations,
+                # quatre espaces de stock : transferts, distributions, suppression des commandes annulées, renommage, centres de coût
 ```
 
 Les tests d'intégration **réinitialisent** la base `TEST_DATABASE_URL` : ne jamais la faire pointer vers la base de production.
@@ -192,10 +193,10 @@ de déployer la mise à jour.** La version HTML autonome conserve automatiquemen
 ## Store et gestion du stock
 
 Menu **Store & gestion du stock** : tableau de bord, catalogue et variantes, stock, entrées et sorties, achats et fournisseurs, ventes (caisse et ticket PDF),
-équipements et dotations des équipes, commandes clients, clients, retours / échanges / avoirs, inventaires, rentabilité et rapprochement, rapports PDF / Excel, paramètres.
+quatre espaces de stock (première équipe, école de loisir, catégories de jeunes, Store des fans), transferts, distributions, commandes clients, clients, retours / échanges / avoirs, inventaires, rentabilité et rapprochement, rapports PDF / Excel, paramètres.
 Mode d'emploi : `docs/GUIDE_UTILISATEUR.md` (« Store officiel et gestion du stock ») ; règles de calcul et de contrôle : `docs/ARCHITECTURE.md`.
 
-- **Mise à jour d'une installation existante** : les migrations `013_store.sql` et `014_equipements.sql` s'appliquent au démarrage ; elles ajoutent des tables et élargissent des contraintes, sans modifier les montants ni l'historique. Faites d'abord une sauvegarde.
+- **Mise à jour d'une installation existante** : les migrations `013_store.sql`, `014_equipements.sql` et `015_espaces_stock.sql` s'appliquent au démarrage ; elles ajoutent des tables et élargissent des contraintes, sans modifier les montants ni l'historique. Faites d'abord une sauvegarde.
 - **Mise en service** : le Store reste vide tant qu'un administrateur ne l'a pas mis en service (menu Store). Aucun produit ni chiffre fictif n'est créé.
 - Données fictives du Store : uniquement dans le club de démonstration (`npm run seed`).
 

@@ -162,8 +162,11 @@ describe('Ventes', () => {
     expect(r.filter((x) => x.status === 201)).toHaveLength(8); expect(r.filter((x) => x.status === 409)).toHaveLength(6); expect(await stock(V.XL)).toEqual({ q: 0, v: 0 });
     expect(new Set(r.filter((x) => x.status === 201).map((x) => x.body.number)).size).toBe(8); const m = await q('SELECT stock_before b, stock_after a FROM store_moves WHERE variant_id=$1 ORDER BY id', [V.XL]); m.forEach((x: any, i: number) => { if (i) expect(x.b).toBe(m[i - 1].a); }); await balanced();
   });
-  it('sortie au-delà du stock : administrateur seulement, avec justification conservée', async () => {
+  it('stock négatif interdit ; si l’administrateur rétablit l’exception, lui seul peut forcer, avec justification conservée', async () => {
     const body = { lines: [line('XL', 2, 25000)], payments: cashPay(50000) }; expect((await A.responsable_store.post(`${S}/sales`).send(body)).status).toBe(409);
+    // par défaut, personne : ni l'administrateur, même avec une justification
+    const no = await A.admin.post(`${S}/sales`).send({ ...body, force_note: 'Livraison reçue, bon non saisi' }); expect(no.status).toBe(409); expect(no.body.details.can_force).toBe(false); expect((await stock(V.XL)).q).toBe(0);
+    const st = (await get('admin', '/meta')).settings; ok(await A.admin.put(`${S}/settings`).send({ store_name: st.store_name, cash_account_id: st.cash_account_id, valuation: st.valuation, near_min_pct: st.near_min_pct, seller_max_discount_pct: st.seller_max_discount_pct, separation_duties: st.separation_duties, receipt_footer: st.receipt_footer, allow_forced_exit: true, reason: 'Exception contrôlée' }));
     expect((await A.admin.post(`${S}/sales`).send(body)).body.details.can_force).toBe(true); expect((await A.responsable_store.post(`${S}/sales`).send({ ...body, force_note: 'Je force quand même' })).status).toBe(409);
     await post('admin', '/sales', { ...body, force_note: 'Livraison reçue, bon non saisi' }, 201); expect((await stock(V.XL)).q).toBe(-2); expect((await get('responsable_store', '/moves?forced=1')).rows[0]).toMatchObject({ forced: true, justification: 'Livraison reçue, bon non saisi', stock_after: -2 });
     const al = await get('responsable_store', '/alerts'); expect(al.map((a: any) => a.type)).toContain('negatif');

@@ -9,8 +9,8 @@
 // Prix hors taxes si la commande porte un taux de TVA ; les dépenses et le coût du stock sont toujours TTC.
 // Le stock n'augmente qu'à la VALIDATION d'une réception, jamais à la commande ni à la facture.
 import { HttpError, assertCanEditValidated, assertPeriodOpen, audit } from './http.js';
-import { allocate, DESTINATIONS, orderTotals, partOf, type Destination, type PartLine, type Term } from './store-core.js';
-import { all, applyMove, assertPast, assertSeparation, lockVariants, madTxt, nextNo, one, usableAccount, variantName, type Ctx } from './store.js';
+import { allocate, DESTINATIONS, lineNet, orderTotals, partOf, type Destination, type PartLine, type Term } from './store-core.js';
+import { all, applyMove, assertPast, assertSeparation, lockVariants, madTxt, nextNo, one, siblingIn, usableAccount, variantIn, variantName, type Ctx } from './store.js';
 
 // ------------------------------------------------------------ Fournisseurs (fiche du Store + tiers du club)
 export interface SupplierIn {
@@ -50,21 +50,25 @@ async function supplierOf(x: Ctx, id: number) {
 const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
 // ------------------------------------------------------------ Commandes fournisseurs
-export interface PoIn { supplier_id: number; order_date?: string | null; expected_date?: string | null; lines: { variant_id: number; qty: number; unit_cost_cents: number; expected_date?: string | null }[]; vat_rate?: number | null; terms?: Term[] | null; shipping_cents?: number | null; other_cents?: number | null; other_label?: string | null; notes?: string | null }
+export interface PoIn { supplier_id: number; order_date?: string | null; expected_date?: string | null; lines: { variant_id: number; space?: Destination | null; qty: number; unit_cost_cents: number; discount_cents?: number | null; expected_date?: string | null }[]; attachment_ids?: number[] | null; vat_rate?: number | null; terms?: Term[] | null; shipping_cents?: number | null; other_cents?: number | null; other_label?: string | null; notes?: string | null }
 export async function lockPo(x: Ctx, id: any, allowed: string[] | null, what: string) {
   const o = await one(x.c, 'SELECT * FROM store_purchase_orders WHERE id=$1 AND club_id=$2 FOR UPDATE', [id, x.clubId]);
   if (!o) throw new HttpError(404, 'Commande fournisseur introuvable.');
   if (allowed && !allowed.includes(o.status)) throw new HttpError(409, `Cette commande ne peut pas être ${what} dans son état actuel.`);
   return o;
 }
-const poLines = (x: Ctx, id: number) => all(x.c, 'SELECT l.*, p.destination FROM store_purchase_order_lines l JOIN store_variants v ON v.id=l.variant_id JOIN store_products p ON p.id=v.product_id WHERE l.order_id=$1 ORDER BY l.id', [id]);
+const poLines = (x: Ctx, id: number) => all(x.c, 'SELECT l.*, v.space destination FROM store_purchase_order_lines l JOIN store_variants v ON v.id=l.variant_id WHERE l.order_id=$1 ORDER BY l.id', [id]);
 const totalsOf = (o: any, lines: any[]) => orderTotals(lines as PartLine[], Number(o.vat_rate), o.shipping_cents + o.other_cents);
-export const goodsValue = (lines: { qty: number; unit_cost_cents: number }[]) => lines.reduce((s, l) => s + l.qty * l.unit_cost_cents, 0);
+export const goodsValue = (lines: { qty: number; unit_cost_cents: number; discount_cents?: number | null }[]) => lines.reduce((s, l) => s + lineNet(l), 0);
 async function checkPo(x: Ctx, d: PoIn) {
   const s = await supplierOf(x, d.supplier_id);
   if (s.status !== 'actif') throw new HttpError(409, `Le fournisseur « ${s.name} » est inactif.`);
   if (!d.lines.length) throw new HttpError(400, 'Ajoutez au moins un produit à la commande.');
-  if (new Set(d.lines.map((l) => l.variant_id)).size !== d.lines.length) throw new HttpError(400, 'La même variante figure deux fois : regroupez les quantités.');
+  // chaque ligne vise l'espace choisi : la ligne de stock y est créée à zéro si l'article n'y est pas encore
+  const input: PoIn['lines'] = []; for (const l of d.lines) input.push({ ...l, variant_id: l.space ? await variantIn(x, l.variant_id, l.space) : l.variant_id });
+  if (new Set(input.map((l) => l.variant_id)).size !== input.length) throw new HttpError(400, 'Le même article (taille, couleur, espace) figure deux fois : regroupez les quantités.');
+  if (input.some((l) => (l.discount_cents ?? 0) > l.qty * l.unit_cost_cents)) throw new HttpError(400, 'Une remise dépasse le montant de sa ligne.');
+  d = { ...d, lines: input };
   const vs = await lockVariants(x, d.lines.map((l) => l.variant_id));
   for (const v of vs.values()) if (v.deleted_at || v.archived_at) throw new HttpError(409, `« ${variantName(v)} » est archivé ou supprimé.`);
   if ([...vs.values()].some((v) => v.destination === 'ecole')) await accountsOf(x, 'ecole');   // l'école doit être initialisée
@@ -76,7 +80,7 @@ async function checkPo(x: Ctx, d: PoIn) {
   if (terms.some((t) => t.due_on === 'date' && !t.due_date)) throw new HttpError(400, 'Indiquez la date de chaque échéance à date fixe.');
   return { date, expected: d.expected_date ?? (s.lead_days != null ? addDays(date, s.lead_days) : null), lines: d.lines.map((l) => ({ ...l, destination: vs.get(l.variant_id)!.destination as Destination })) };
 }
-const insertPoLines = async (x: Ctx, id: number, lines: PoIn['lines']) => { for (const l of lines) await x.c.query('INSERT INTO store_purchase_order_lines(order_id,variant_id,qty,unit_cost_cents,expected_date) VALUES ($1,$2,$3,$4,$5)', [id, l.variant_id, l.qty, l.unit_cost_cents, l.expected_date ?? null]); };
+const insertPoLines = async (x: Ctx, id: number, lines: PoIn['lines']) => { for (const l of lines) await x.c.query('INSERT INTO store_purchase_order_lines(order_id,variant_id,qty,unit_cost_cents,expected_date,discount_cents) VALUES ($1,$2,$3,$4,$5,$6)', [id, l.variant_id, l.qty, l.unit_cost_cents, l.expected_date ?? null, l.discount_cents ?? 0]); };
 export async function savePo(x: Ctx, id: any | null, d: PoIn) {
   const before = id == null ? null : await lockPo(x, id, ['brouillon'], 'modifiée (seul un brouillon est modifiable)');
   const { date, expected, lines } = await checkPo(x, d);
@@ -86,12 +90,23 @@ export async function savePo(x: Ctx, id: any | null, d: PoIn) {
     : (await one(x.c, 'INSERT INTO store_purchase_orders(club_id,number,supplier_id,order_date,expected_date,shipping_cents,other_cents,other_label,notes,vat_rate,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *', [x.clubId, await nextNo(x, 'commande_fournisseur', date), ...vals, x.userId]))!;
   const old = before ? await poLines(x, o.id) : null;
   if (before) await x.c.query('DELETE FROM store_purchase_order_lines WHERE order_id=$1', [o.id]);
-  await insertPoLines(x, o.id, d.lines);
+  await insertPoLines(x, o.id, lines);
+  for (const a of d.attachment_ids ?? []) await attachToPo(x, o, a);
   await x.c.query('DELETE FROM store_po_terms WHERE order_id=$1', [o.id]);
   for (const [i, t] of (d.terms ?? []).entries()) await x.c.query('INSERT INTO store_po_terms(order_id,position,label,percent,due_on,due_date) VALUES ($1,$2,$3,$4,$5,$6)', [o.id, i + 1, t.label.trim(), t.percent, t.due_on, t.due_on === 'date' ? t.due_date : null]);
   const total = totalsOf(o, lines).ttc;
-  await audit(x.req, before ? 'update' : 'create', 'store_purchase_orders', o.id, before ? { ...before, lignes: old } : null, { ...o, lignes: d.lines, echeancier: d.terms ?? [], total }, null, x.c as any);
+  await audit(x.req, before ? 'update' : 'create', 'store_purchase_orders', o.id, before ? { ...before, lignes: old } : null, { ...o, lignes: lines, echeancier: d.terms ?? [], total }, null, x.c as any);
   return o;
+}
+/** Pièce justificative d'une commande (devis, bon signé…) : ajoutée ou retirée à tout moment, chaque geste est tracé. */
+export async function attachToPo(x: Ctx, o: any, attachmentId: number) {
+  const a = await one(x.c, 'SELECT id, filename FROM attachments WHERE id=$1 AND club_id=$2', [attachmentId, x.clubId]); if (!a) throw new HttpError(400, 'Pièce jointe introuvable.');
+  const r = await one(x.c, 'INSERT INTO store_po_files(order_id,attachment_id,added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING attachment_id', [o.id, a.id, x.userId]);
+  if (r) await audit(x.req, 'piece_jointe', 'store_purchase_orders', o.id, { numero: o.number }, { ajoutee: a.filename }, null, x.c as any);
+}
+export async function detachFromPo(x: Ctx, id: any, attachmentId: any) {
+  const o = await lockPo(x, id, null, ''); const a = await one(x.c, 'DELETE FROM store_po_files f USING attachments a WHERE a.id=f.attachment_id AND f.order_id=$1 AND f.attachment_id=$2 RETURNING a.filename', [o.id, attachmentId]);
+  if (!a) throw new HttpError(404, 'Pièce jointe introuvable.'); await audit(x.req, 'piece_jointe', 'store_purchase_orders', o.id, { numero: o.number, piece: a.filename }, { retiree: a.filename }, null, x.c as any);
 }
 const setPo = (x: Ctx, id: number, sql: string, p: any[]) => x.c.query(`UPDATE store_purchase_orders SET ${sql} WHERE id=$1`, [id, ...p]);
 const logPo = (x: Ctx, o: any, action: string, status: string, reason: string | null, extra: any = {}) => audit(x.req, action, 'store_purchase_orders', o.id, { numero: o.number, statut: o.status }, { statut: status, ...extra }, reason, x.c as any);
@@ -127,9 +142,10 @@ export async function accountsOf(x: Ctx, d: Destination): Promise<{ category_id:
     if (!s?.category_id || !s.department_id) throw new HttpError(409, 'Cette commande contient des articles pour l’école de loisirs : initialisez d’abord l’école (Activités > École de loisirs).', { code: 'ecole_non_initialisee' });
     return s;
   }
-  let category = x.st.team_category_id ?? (await one(x.c, `SELECT id FROM categories WHERE club_id=$1 AND kind='depense' AND code IN ('EQU','STO_EQU') ORDER BY code LIMIT 1`, [x.clubId]))?.id;
+  // même nature de dépense (équipements sportifs) pour les équipes, mais un centre de coût par espace : équipe première ou formation
+  let category = (d === 'jeunes' ? x.st.youth_category_id : x.st.team_category_id) ?? (await one(x.c, `SELECT id FROM categories WHERE club_id=$1 AND kind='depense' AND code IN ('EQU','STO_EQU') ORDER BY code LIMIT 1`, [x.clubId]))?.id;
   if (!category) category = (await one(x.c, `INSERT INTO categories(club_id,kind,code,name,is_sport,is_operating,sort) VALUES ($1,'depense','STO_EQU','Équipements des équipes',TRUE,TRUE,95) RETURNING id`, [x.clubId]))!.id;
-  return { category_id: category, department_id: x.st.team_department_id };
+  return { category_id: category, department_id: d === 'jeunes' ? x.st.youth_department_id : x.st.team_department_id };
 }
 /** Référence de la dépense : STO-CDF-…, puis /2, /3 pour les autres destinations et pour les engagements restant après une facture partielle. */
 async function createCommitment(x: Ctx, o: any, d: Destination, amount: number, date: string, approver: string | null, rest = false) {
@@ -179,17 +195,19 @@ export async function closePo(x: Ctx, id: any, reason: string) {
   }
   await setPo(x, o.id, `status='receptionnee', closed_reason=$2`, [reason]); await logPo(x, o, 'solde', 'receptionnee', reason);
 }
-const receivedValue = async (x: Ctx, poId: number, d: Destination) => (await one(x.c, `SELECT COALESCE(SUM(l.cost_cents),0)::bigint s FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id JOIN store_variants v ON v.id=l.variant_id JOIN store_products p ON p.id=v.product_id WHERE r.order_id=$1 AND r.status='validee' AND p.destination=$2`, [poId, d]))!.s as number;
+const receivedValue = async (x: Ctx, poId: number, d: Destination) => (await one(x.c, `SELECT COALESCE(SUM(l.cost_cents),0)::bigint s FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id JOIN store_variants v ON v.id=l.variant_id WHERE r.order_id=$1 AND r.status='validee' AND v.space=$2`, [poId, d]))!.s as number;
 const invoicedValue = async (x: Ctx, poId: number, d: Destination) => (await one(x.c, 'SELECT COALESCE(SUM(k.amount_cents),0)::bigint s FROM store_invoice_parts k JOIN store_purchase_invoices f ON f.id=k.invoice_id WHERE f.order_id=$1 AND f.cancelled_at IS NULL AND k.destination=$2', [poId, d]))!.s as number;
 
 /**
  * Répartition des tailles fixée après la commande. Le nombre de pièces et le prix de chaque modèle ne changent pas : les montants
  * engagés non plus. Une taille déjà reçue (ou en contrôle) ne descend pas sous la quantité reçue.
  */
-export async function resizePo(x: Ctx, id: any, rows: { variant_id: number; qty: number }[]) {
+export async function resizePo(x: Ctx, id: any, rows: { variant_id: number; space?: Destination | null; qty: number }[]) {
   const o = await lockPo(x, id, ['brouillon', 'en_attente', 'validee', 'commandee', 'partielle'], 'répartie par taille');
+  const input: { variant_id: number; qty: number }[] = []; for (const r of rows) { const v = !r.space ? r.variant_id : r.qty > 0 ? await variantIn(x, r.variant_id, r.space) : (await siblingIn(x, r.variant_id, r.space))?.id; if (v) input.push({ variant_id: v, qty: r.qty }); }
+  rows = input;
   const old = await poLines(x, o.id); const done = await accepted(x, o.id); const want = new Map(rows.map((r) => [r.variant_id, r.qty]));
-  const vs = await lockVariants(x, [...new Set([...old.map((l) => l.variant_id), ...want.keys()])]); const model = (v: any) => `${v.product_id}|${v.color.toLowerCase()}|${v.model.toLowerCase()}`;
+  const vs = await lockVariants(x, [...new Set([...old.map((l) => l.variant_id), ...want.keys()])]); const model = (v: any) => `${v.destination}|${v.product_id}|${v.color.toLowerCase()}|${v.model.toLowerCase()}`;
   const groups = new Map<string, any[]>(); for (const l of old) { const k = model(vs.get(l.variant_id)); groups.set(k, [...(groups.get(k) ?? []), l]); }
   for (const r of rows) { const v = vs.get(r.variant_id)!; if (!groups.has(model(v))) throw new HttpError(400, `« ${variantName(v)} » ne figure pas sur cette commande.`); if (r.qty > 0 && (v.deleted_at || v.archived_at)) throw new HttpError(409, `« ${variantName(v)} » est archivé ou supprimé.`); }
   const touched = new Set(rows.map((r) => model(vs.get(r.variant_id)!))); const change: Record<string, string> = {};
@@ -199,6 +217,7 @@ export async function resizePo(x: Ctx, id: any, rows: { variant_id: number; qty:
     const ids = [...vs.values()].filter((v) => model(v) === k).map((v) => v.id); const qty = (v: number) => want.get(v) ?? g.find((l) => l.variant_id === v)?.qty ?? 0;
     const before = g.reduce((a, l) => a + l.qty, 0), after = ids.reduce((a, v) => a + qty(v), 0);
     if (before !== after) throw new HttpError(400, `« ${name} » : ${after} pièce(s) réparties pour ${before} commandée(s). Le total ne doit pas changer.`);
+    const discount = g.reduce((a, l) => a + l.discount_cents, 0); if (discount) await x.c.query('UPDATE store_purchase_order_lines SET discount_cents=0 WHERE id = ANY($1::int[])', [g.map((l) => l.id)]);
     for (const v of ids) {
       const l = g.find((y) => y.variant_id === v); const n = qty(v); const got = l ? done.get(l.id) ?? 0 : 0;
       if (n < got) throw new HttpError(409, `« ${variantName(vs.get(v)!)} » : ${got} pièce(s) déjà reçue(s).`);
@@ -209,6 +228,7 @@ export async function resizePo(x: Ctx, id: any, rows: { variant_id: number; qty:
       } else if (n > 0) await x.c.query('INSERT INTO store_purchase_order_lines(order_id,variant_id,qty,unit_cost_cents,expected_date) VALUES ($1,$2,$3,$4,$5)', [o.id, v, n, first.unit_cost_cents, first.expected_date]);
       if (n) change[variantName(vs.get(v)!)] = String(n);
     }
+    if (discount) { const share = allocate(discount, ids.map(qty)); for (const [i, v] of ids.entries()) if (share[i]) await x.c.query('UPDATE store_purchase_order_lines SET discount_cents=$3 WHERE order_id=$1 AND variant_id=$2', [o.id, v, share[i]]); }   // la remise du modèle suit les quantités
   }
   if (['commandee', 'partielle'].includes(o.status)) await refreshPoStatus(x, o.id);
   await audit(x.req, 'repartition_tailles', 'store_purchase_orders', o.id, { numero: o.number, lignes: Object.fromEntries(old.map((l) => [variantName(vs.get(l.variant_id)!), l.qty])) }, { repartition: change }, null, x.c as any);
@@ -251,32 +271,19 @@ async function lockReception(x: Ctx, id: any, status: string, what: string) {
  * Frais et TVA à incorporer au coût des articles d'une réception. Sans montant saisi : part de la commande (transport, autres coûts, TVA)
  * revenant aux quantités acceptées, par destination ; des livraisons successives retombent exactement sur le total commandé.
  */
-async function extraCosts(x: Ctx, o: any, lines: any[], entered: number | null): Promise<number[]> {
-  const accept = lines.map((l) => l.qty_received - l.qty_refused); const goods = lines.map((l, i) => accept[i] * l.unit_cost_cents); const sum = goods.reduce((a, b) => a + b, 0);
+async function extraCosts(x: Ctx, o: any, lines: any[], goods: number[], entered: number | null): Promise<number[]> {
+  const accept = lines.map((l) => l.qty_received - l.qty_refused); const sum = goods.reduce((a, b) => a + b, 0);
   const weights = sum > 0 ? goods : accept;
   if (entered != null) return allocate(entered + Math.round(((sum + entered) * Number(o.vat_rate)) / 100), weights);
   const ol = await poLines(x, o.id); const byId = new Map(ol.map((l) => [l.id, l])); const done = await accepted(x, o.id, true); const t = totalsOf(o, ol); const out = lines.map(() => 0);
   for (const p of t.parts) {
     const extra = p.ttc - p.goods; if (!extra) continue;
-    const w = (id: number, n: number) => n * (p.goods > 0 ? byId.get(id)!.unit_cost_cents : 1); const mine = ol.filter((l) => l.destination === p.destination);
+    const w = (id: number, n: number, from = 0) => (p.goods > 0 ? partOf(lineNet(byId.get(id)! as any), from, n, byId.get(id)!.qty) : n); const mine = ol.filter((l) => l.destination === p.destination);
     const whole = mine.reduce((a, l) => a + w(l.id, l.qty), 0); const before = mine.reduce((a, l) => a + w(l.id, done.get(l.id) ?? 0), 0);
-    const idx = lines.map((_, i) => i).filter((i) => byId.get(lines[i].order_line_id)!.destination === p.destination); const now = idx.map((i) => w(lines[i].order_line_id, accept[i]));
+    const idx = lines.map((_, i) => i).filter((i) => byId.get(lines[i].order_line_id)!.destination === p.destination); const now = idx.map((i) => w(lines[i].order_line_id, accept[i], done.get(lines[i].order_line_id) ?? 0));
     allocate(whole ? partOf(extra, before, now.reduce((a, b) => a + b, 0), whole) : 0, now).forEach((n, k) => { out[idx[k]] = n; });
   }
   return out;
-}
-/** Entrée d'un article destiné à l'école dans le stock de l'école (article créé à la première livraison, puis réutilisé). */
-async function enterSchoolStock(x: Ctx, v: any, n: number, cost: number, lineId: number, r: any, supplier: string) {
-  const unit = Math.round(cost / n); const name = [v.product_name, v.color, v.model].filter(Boolean).join(' '); const size = (await one(x.c, 'SELECT label FROM store_sizes WHERE id=$1', [v.size_id]))?.label ?? null;
-  let item = await one(x.c, 'SELECT * FROM school_items WHERE variant_id=$1 FOR UPDATE', [v.id]);
-  if (!item) {
-    const ref = [v.sku, v.color, v.model].filter(Boolean).join('-').toUpperCase().slice(0, 40);
-    item = await one(x.c, 'SELECT * FROM school_items WHERE club_id=$1 AND upper(reference)=$2 AND size IS NOT DISTINCT FROM $3 AND variant_id IS NULL FOR UPDATE', [x.clubId, ref, size]);
-    if (item) await x.c.query('UPDATE school_items SET variant_id=$2 WHERE id=$1', [item.id, v.id]);
-    else item = (await one(x.c, 'INSERT INTO school_items(club_id,reference,designation,kind,size,unit_cost_cents,sale_price_cents,supplier,variant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *', [x.clubId, ref, name.slice(0, 120), v.school_kind, size, unit, v.price_cents || null, supplier.slice(0, 120), v.id]))!;
-  }
-  await x.c.query('UPDATE school_items SET unit_cost_cents=$2, supplier=$3, active=TRUE WHERE id=$1', [item.id, unit, supplier.slice(0, 120)]);
-  await x.c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,supplier,notes,reception_line_id,created_by) VALUES ($1,$2,$3,'achat',$4,$5,$6,$7,$8,$9)`, [x.clubId, item.id, r.reception_date, n, unit, supplier.slice(0, 120), `Réception ${r.number}`, lineId, x.userId]);
 }
 /** Validation de la marchandise : c'est le seul moment où une livraison ou un achat augmente le stock. */
 export async function validateReception(x: Ctx, id: any, note?: string | null) {
@@ -284,14 +291,16 @@ export async function validateReception(x: Ctx, id: any, note?: string | null) {
   const o = r.order_id ? await lockPo(x, r.order_id, ['commandee', 'partielle'], 'réceptionnée') : null;
   const exception = assertSeparation(x, o ? o.created_by : r.created_by, o ? 'la personne qui a passé la commande ne peut pas valider sa réception' : 'la personne qui a fait l’achat ne peut pas en valider la réception', note);
   const lines = await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 ORDER BY id', [r.id]);
-  const qty = lines.map((l) => l.qty_received - l.qty_refused); const goods = lines.map((l, i) => qty[i] * l.unit_cost_cents);
+  const qty = lines.map((l) => l.qty_received - l.qty_refused);
+  // montant net de remise : des réceptions partielles successives retombent exactement sur le montant de la ligne
+  const ordered = o ? new Map((await poLines(x, o.id)).map((l) => [l.id, l])) : null; const before = o ? await accepted(x, o.id, true) : null;
+  const goods = lines.map((l, i) => { const ol = ordered?.get(l.order_line_id); return ol ? partOf(lineNet(ol as any), before!.get(ol.id) ?? 0, qty[i], ol.qty) : qty[i] * l.unit_cost_cents; });
   const nothing = !qty.some((n) => n > 0); if (nothing && r.extra_cost_cents) throw new HttpError(400, 'Toute la livraison est refusée : aucun frais ne peut être incorporé au stock.');
-  const shares = nothing ? qty.map(() => 0) : await extraCosts(x, o ?? { vat_rate: 0 }, lines, r.extra_cost_cents ?? (o ? null : 0)); const extra = shares.reduce((a, b) => a + b, 0);
-  const vs = await lockVariants(x, lines.map((l) => l.variant_id)); const supplier = (await supplierOf(x, r.supplier_id)).name; const byDest = new Map<Destination, number>();
+  const shares = nothing ? qty.map(() => 0) : await extraCosts(x, o ?? { vat_rate: 0 }, lines, goods, r.extra_cost_cents ?? (o ? null : 0)); const extra = shares.reduce((a, b) => a + b, 0);
+  const vs = await lockVariants(x, lines.map((l) => l.variant_id)); const byDest = new Map<Destination, number>();
   for (const [i, l] of lines.entries()) {
     if (!qty[i]) { await x.c.query('UPDATE store_reception_lines SET cost_cents=0 WHERE id=$1', [l.id]); continue; }
     const cost = goods[i] + shares[i]; const v = vs.get(l.variant_id)!; byDest.set(v.destination, (byDest.get(v.destination) ?? 0) + cost);
-    if (v.destination === 'ecole') { await enterSchoolStock(x, v, qty[i], cost, l.id, r, supplier); await x.c.query('UPDATE store_reception_lines SET cost_cents=$2 WHERE id=$1', [l.id, cost]); continue; }
     const mv = await applyMove(x, { variantId: l.variant_id, type: o ? 'reception' : 'achat', qty: qty[i], cost, date: r.reception_date, reason: o ? `Réception ${r.number} de la commande ${o.number}` : `Achat direct ${r.number}`, doc: { type: 'reception', id: r.id, ref: r.number } });
     await x.c.query('UPDATE store_reception_lines SET cost_cents=$2, move_id=$3 WHERE id=$1', [l.id, cost, mv.id]);
   }
@@ -315,11 +324,7 @@ export async function cancelReception(x: Ctx, id: any, d: { reason: string; note
     if (o?.closed_reason) throw new HttpError(409, 'La commande a été soldée : cette réception ne peut plus être annulée. Enregistrez une sortie de stock si des produits sont rendus.');
     const inv = await one(x.c, 'SELECT id, invoice_no FROM store_purchase_invoices WHERE reception_id=$1 AND cancelled_at IS NULL', [r.id]);
     if (inv) await cancelInvoice(x, inv.id, `Réception ${r.number} annulée : ${d.reason}`);
-    for (const m of await all(x.c, `SELECT m.*, i.designation, i.size, (SELECT COALESCE(SUM(y.quantity),0) FROM school_stock_moves y WHERE y.item_id=m.item_id)::int stock FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id JOIN store_reception_lines l ON l.id=m.reception_line_id WHERE l.reception_id=$1 AND m.type='achat' ORDER BY m.id`, [r.id])) {
-      if (m.stock < m.quantity) throw new HttpError(409, `« ${m.designation}${m.size ? ` (${m.size})` : ''} » : ${m.stock} pièce(s) restent dans le stock de l’école, la réception en comptait ${m.quantity}. Des articles ont déjà été remis.`);
-      await x.c.query(`INSERT INTO school_stock_moves(club_id,item_id,move_date,type,quantity,unit_cost_cents,notes,reception_line_id,created_by) VALUES ($1,$2,$3,'ajustement',$4,$5,$6,$7,$8)`, [x.clubId, m.item_id, x.today, -m.quantity, m.unit_cost_cents, `Annulation de la réception ${r.number} : ${d.reason}`.slice(0, 500), m.reception_line_id, x.userId]);
-    }
-    for (const l of await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 AND move_id IS NOT NULL ORDER BY id', [r.id]))
+    for (const l of await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 AND qty_received>qty_refused AND cost_cents IS NOT NULL ORDER BY id', [r.id]))
       await applyMove(x, { variantId: l.variant_id, type: 'retour_fournisseur', qty: l.qty_received - l.qty_refused, cost: l.cost_cents, layerMoveId: l.move_id, reason: `Annulation de la réception ${r.number} : ${d.reason}`, doc: { type: 'reception', id: r.id, ref: r.number }, force: d.note });
   }
   await x.c.query(`UPDATE store_receptions SET status='annulee', cancelled_by=$2, cancelled_at=now(), cancel_reason=$3 WHERE id=$1`, [r.id, x.userId, d.reason]);
@@ -328,8 +333,9 @@ export async function cancelReception(x: Ctx, id: any, d: { reason: string; note
 }
 
 // ------------------------------------------------------------ Achat direct (sans commande préalable)
-export interface DirectIn { supplier_id: number; purchase_date?: string | null; invoice_no: string; due_date?: string | null; extra_cost_cents?: number | null; attachment_id?: number | null; notes?: string | null; lines: { variant_id: number; qty: number; unit_cost_cents: number }[] }
+export interface DirectIn { supplier_id: number; purchase_date?: string | null; invoice_no: string; due_date?: string | null; extra_cost_cents?: number | null; attachment_id?: number | null; notes?: string | null; lines: { variant_id: number; space?: Destination | null; qty: number; unit_cost_cents: number }[] }
 export async function createDirectPurchase(x: Ctx, d: DirectIn) {
+  const input: DirectIn['lines'] = []; for (const l of d.lines) input.push({ ...l, variant_id: l.space ? await variantIn(x, l.variant_id, l.space) : l.variant_id }); d = { ...d, lines: input };
   const s = await supplierOf(x, d.supplier_id); const date = d.purchase_date ?? x.today; assertPast(x, date, 'La date de l’achat');
   await assertPeriodOpen(x.clubId, date, x.c as any);
   if (!d.lines.length) throw new HttpError(400, 'Ajoutez au moins un produit.');

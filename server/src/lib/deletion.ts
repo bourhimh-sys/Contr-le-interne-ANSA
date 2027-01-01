@@ -15,6 +15,7 @@ import type { Permission } from './permissions.js';
 import { levelsFor } from './permissions.js';
 import { deleteAttachmentIfUnused } from './storage.js';
 import { assertRowScope } from './scope.js';
+import { assertOrderDeletable, assertPoDeletable } from './store-orders-delete.js';
 
 type Db = { query: (sql: string, p?: any[]) => Promise<{ rows: any[] }> };
 
@@ -25,6 +26,8 @@ export const TABLE_NAMES: Record<string, [string, string]> = {
   store_purchase_orders: ['commande fournisseur du Store', 'commandes fournisseurs du Store'], store_receptions: ['réception du Store', 'réceptions du Store'], store_purchase_invoices: ['facture d’achat du Store', 'factures d’achat du Store'],
   store_customers: ['client du Store', 'clients du Store'], store_sales: ['vente du Store', 'ventes du Store'], store_sale_payments: ['règlement du Store', 'règlements du Store'], store_orders: ['commande client du Store', 'commandes clients du Store'],
   store_returns: ['retour du Store', 'retours du Store'], store_credit_notes: ['avoir du Store', 'avoirs du Store'], store_refunds: ['remboursement du Store', 'remboursements du Store'], store_inventories: ['inventaire du Store', 'inventaires du Store'],
+  store_purchase_order_lines: ['article commandé', 'articles commandés'], store_po_terms: ['échéance de paiement', 'échéances de paiement'], store_po_files: ['pièce jointe', 'pièces jointes'], store_order_lines: ['article commandé', 'articles commandés'],
+  store_transfers: ['transfert de stock', 'transferts de stock'], store_transfer_lines: ['article transféré', 'articles transférés'], store_product_names: ['ancienne appellation', 'anciennes appellations'],
   store_issues: ['remise d’équipement', 'remises d’équipement'], store_issue_lines: ['équipement remis', 'équipements remis'], store_invoice_parts: ['part de facture du Store', 'parts de factures du Store'], store_order_commitments: ['engagement de commande', 'engagements de commandes'],
   school_children: ['enfant de l’école', 'enfants de l’école'], school_enrollments: ['inscription', 'inscriptions'], school_documents: ['pièce du dossier', 'pièces du dossier'],
   school_charges: ['échéance', 'échéances'], school_families: ['famille', 'familles'], school_payments: ['paiement de l’école', 'paiements de l’école'],
@@ -74,7 +77,9 @@ export const ENTITIES: Record<string, Entity> = {
     ],
   },
   school_families: { table: 'school_families', perms: ['school.write'], label: (r) => r.name },
-  school_items: { table: 'school_items', perms: ['school.stock'], label: (r) => `${r.designation}${r.size ? ` (${r.size})` : ''}` },
+  store_purchase_orders: { table: 'store_purchase_orders', perms: ['store.validate'], label: (r) => `Commande fournisseur ${r.number} (annulée)`, check: (_q, r, c) => assertPoDeletable(c, r) },
+  store_orders: { table: 'store_orders', perms: ['store.validate'], label: (r) => `Commande client ${r.number} (annulée)`, check: (_q, r, c) => assertOrderDeletable(c, r) },
+  school_items: { table: 'school_items', perms: ['school.stock'], check: async (_q, r) => { if (r.variant_id) throw new HttpError(409, 'Cet article est relié au catalogue du Store et à son stock : archivez le produit depuis le catalogue.'); }, label: (r) => `${r.designation}${r.size ? ` (${r.size})` : ''}` },
   school_educators: { table: 'school_educators', perms: ['school.write'], label: (r) => r.full_name },
   players: { table: 'players', perms: ['sport.write', 'youth.write'], label: (r) => r.full_name },
   matches: { table: 'matches', perms: ['sport.write'], label: (r) => `Match du ${d(r.match_date)} contre ${r.opponent}`, clubVia: [['competition_id', 'competitions']] },

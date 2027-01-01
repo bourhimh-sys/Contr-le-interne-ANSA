@@ -2,7 +2,7 @@
 import { q, one } from '../db/index.js';
 import { addDays, todayCasablanca } from './kpi-core.js';
 import { byProduct, lateOrders, stockVariants, type StockVariant } from './store-stats.js';
-import { nearLimit } from './store-core.js';
+import { DESTINATIONS, nearLimit } from './store-core.js';
 import { dfr } from './store.js';
 
 export type StoreAlertType = 'negatif' | 'rupture' | 'seuil' | 'approche' | 'inventaire' | 'commande';
@@ -14,8 +14,9 @@ const DEFAULT_DELIVERY_DAYS = 30;
 /** Situations à signaler aujourd'hui. Un produit jamais approvisionné n'est pas « épuisé » : il figure dans la liste de réapprovisionnement. */
 export async function currentAlerts(clubId: number, near: number, today = todayCasablanca()): Promise<StoreAlert[]> {
   const out: StoreAlert[] = []; const names = (l: StockVariant[], f: (v: StockVariant) => string = (v) => v.variant_label || 'variante unique') => l.map(f).join(', ');
-  for (const p of byProduct(await stockVariants(clubId, near, { scope: 'stock' }), near)) {
-    const title = `« ${p.name} » (${p.sku})`; const add = (type: StoreAlertType, priority: StoreAlert['priority'], reason: string) => out.push({ key: `store|${type}|${p.product_id}`, type, priority, reason, product_id: p.product_id });
+  for (const p of byProduct(await stockVariants(clubId, near, { scope: 'tous' }), near)) {
+    const main = p.variants[0].main_space === p.destination; if (!main && p.min_stock == null && !p.variants.some((v) => v.min_stock != null || v.qty < 0)) continue;   // hors espace principal : seulement si un seuil y est fixé
+    const title = `« ${p.name} » (${p.sku}${p.destination === 'store' ? '' : `, ${DESTINATIONS[p.destination]}`})`; const add = (type: StoreAlertType, priority: StoreAlert['priority'], reason: string) => out.push({ key: `store|${type}|${p.product_id}${main ? '' : `|${p.destination}`}`, type, priority, reason, product_id: p.product_id });
     const neg = p.variants.filter((v) => v.qty < 0);
     if (neg.length) add('negatif', 'haute', `Stock négatif pour ${title} : ${names(neg, (v) => `${v.variant_label || 'stock'} ${v.qty}`)}. Régularisez par une réception ou un inventaire.`);
     if (!p.sellable) continue;

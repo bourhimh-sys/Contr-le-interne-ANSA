@@ -7,8 +7,9 @@ import { ah, audit, HttpError, requirePerm, userCan } from '../lib/http.js';
 import { readAttachment, storeAttachment } from '../lib/storage.js';
 import { clubBrand } from '../lib/pdf.js';
 import { todayCasablanca } from '../lib/kpi-core.js';
-import { action, opt, page, qs, requireAny, settings, withNote, withReason, zDate, zId, zMoney, zNote, zPrice, zQty, zReason, zRef, zText } from '../lib/store-http.js';
+import { action, opt, page, qs, requireAny, settings, withNote, withReason, zDate, zId, zMoney, zNote, zPrice, zQty, zReason, zRef, zSpace, zText } from '../lib/store-http.js';
 import { once, one as first, type Ctx } from '../lib/store.js';
+import { executeDeletion } from '../lib/deletion.js';
 import * as P from '../lib/store-purchases.js';
 import { invoiceRows, poDetail, poList, receptionRows, supplierRows } from '../lib/store-views.js';
 import { supplierStats } from '../lib/store-stats.js';
@@ -27,7 +28,7 @@ const supplierSchema = z.object({
   tax_info: opt(zText(200)), terms: opt(zText(1000)), lead_days: opt(z.number().int().min(0).max(365)), payment_days: opt(z.number().int().min(0).max(365)), status: z.enum(['actif', 'inactif']).optional(),
 });
 const poSchema = z.object({
-  supplier_id: zId, order_date: opt(zDate), expected_date: opt(zDate), lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_cost_cents: zMoney, expected_date: opt(zDate) })).min(1, 'Ajoutez au moins un produit').max(600),
+  supplier_id: zId, order_date: opt(zDate), expected_date: opt(zDate), attachment_ids: opt(z.array(zId).max(20)), lines: z.array(z.object({ variant_id: zId, space: opt(zSpace), qty: zQty, unit_cost_cents: zMoney, discount_cents: opt(zMoney), expected_date: opt(zDate) })).min(1, 'Ajoutez au moins un produit').max(600),
   vat_rate: opt(z.number().min(0).max(100)), terms: opt(z.array(z.object({ label: zText(80).min(2), percent: z.number().positive().max(100), due_on: z.enum(['commande', 'livraison', 'date']), due_date: opt(zDate) })).max(12)),
   shipping_cents: opt(zMoney), other_cents: opt(zMoney), other_label: opt(zText(80)), notes: opt(zText(1000)), submit: z.boolean().optional(), client_ref: zRef,
 });
@@ -37,10 +38,10 @@ const receptionSchema = z.object({
 });
 const directSchema = z.object({
   supplier_id: zId, purchase_date: opt(zDate), invoice_no: zText(60).min(1, 'Numéro de facture ou de ticket obligatoire'), due_date: opt(zDate), extra_cost_cents: opt(zMoney), attachment_id: opt(zId), notes: opt(zText(1000)), client_ref: zRef,
-  lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300),
+  lines: z.array(z.object({ variant_id: zId, space: opt(zSpace), qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300),
 });
 const invoiceSchema = z.object({ supplier_id: opt(zId), invoice_no: zText(60).min(1, 'Numéro de facture obligatoire'), invoice_date: zDate, due_date: opt(zDate), amount_cents: zPrice, attachment_id: opt(zId), final: z.boolean().optional(),
-  split: opt(z.object({ store: opt(zMoney), equipe: opt(zMoney), ecole: opt(zMoney) })) });
+  split: opt(z.object({ premiere: opt(zMoney), ecole: opt(zMoney), jeunes: opt(zMoney), store: opt(zMoney) })) });
 const paySchema = z.object({ payment_date: opt(zDate), amount_cents: zPrice, account_id: zId, method: opt(zText(60)) });
 
 const supplierDetail = async (x: Ctx, id: number) => (await supplierRows(x.c, x.clubId, id))[0];
@@ -67,7 +68,7 @@ export function storePurchaseRoutes(r: Router) {
   // ------------------------------------------------------------ Commandes fournisseurs
   r.get('/store/purchase-orders', READ_STOCK, ah(async (req, res) => {
     // le magasinier ne voit que les commandes passées aux fournisseurs (à recevoir ou déjà reçues), sans aucun montant
-    res.json(await poList(pool, cid(req), { status: qs.text(req.query.status), supplier_id: qs.int(req.query.supplier), q: qs.text(req.query.q), today: todayCasablanca(), placed: stockOnly(req) }, page(req)));
+    res.json(await poList(pool, cid(req), { status: qs.text(req.query.status), supplier_id: qs.int(req.query.supplier), q: qs.text(req.query.q), today: todayCasablanca(), placed: stockOnly(req), space: qs.text(req.query.space) }, page(req)));
   }));
   r.get('/store/purchase-orders/:id', READ_STOCK, ah(async (req, res) => {
     const o = await poDetail(pool, cid(req), qs.int(req.params.id) ?? 0); if (!stockOnly(req)) return void res.json(o);
@@ -87,10 +88,23 @@ export function storePurchaseRoutes(r: Router) {
   step('close', 'store.purchase', withReason, (x, id, d) => P.closePo(x, id, d.reason));
   step('invoices', 'store.purchase', invoiceSchema, async (x, id, d) => { await checkAttachment(x, d.attachment_id); await P.addInvoice(x, id, d); });
   // tailles précisées après la commande, à quantités et montants inchangés
-  step('sizes', 'store.purchase', z.object({ lines: z.array(z.object({ variant_id: zId, qty: z.number().int().min(0).max(100000) })).min(1).max(600) }), (x, id, d) => P.resizePo(x, id, d.lines));
+  step('sizes', 'store.purchase', z.object({ lines: z.array(z.object({ variant_id: zId, space: opt(zSpace), qty: z.number().int().min(0).max(100000) })).min(1).max(600) }), (x, id, d) => P.resizePo(x, id, d.lines));
   // versement : solde les factures de la commande, puis acompte sur ce qui reste à facturer
   step('payments', 'store.pay', paySchema, (x, id, d) => P.payOrder(x, id, d));
   r.post('/store/supplier-payments/:id/cancel', requirePerm('store.pay'), action(withReason, async (x, d, req) => { await P.cancelPayment(x, req.params.id, d.reason); return { ok: true }; }));
+  // ------------------------------------------------------------ Commandes annulées : suppression (corbeille) ou archivage
+  for (const [path, entity] of [['purchase-orders', 'store_purchase_orders'], ['orders', 'store_orders']] as const) {
+    const load = async (x: Ctx, id: any) => { const o = await first(x.c, `SELECT * FROM ${entity} WHERE id=$1 AND club_id=$2 FOR UPDATE`, [id, x.clubId]); if (!o) throw new HttpError(404, 'Commande introuvable.'); return o; };
+    /** Refusée hors statut « Annulée » et dès qu'une trace de stock ou de comptabilité existe ; sinon copie complète en corbeille, puis effacement. */
+    r.post(`/store/${path}/:id/delete`, requirePerm('store.validate'), action(z.object({ reason: opt(zText(300)) }), async (x, d, req) => { const o = await load(x, req.params.id); return executeDeletion(x.c as any, req, entity, o.id, d.reason ?? `Commande annulée ${o.number} supprimée`); }, { stock: true }));
+    for (const [step2, on] of [['archive', true], ['unarchive', false]] as const) r.post(`/store/${path}/:id/${step2}`, requirePerm('store.validate'), action(null, async (x, _d, req) => {
+      const o = await load(x, req.params.id); if (o.status !== 'annulee') throw new HttpError(409, 'Seule une commande annulée peut être archivée.');
+      await x.c.query(`UPDATE ${entity} SET archived_at=${on ? 'now()' : 'NULL'} WHERE id=$1`, [o.id]); await audit(req, on ? 'archivage' : 'desarchivage', entity, o.id, { numero: o.number, archivee: o.archived_at }, { numero: o.number, archivee: on }, null, x.c as any); return { ok: true };
+    }));
+  }
+  // pièces justificatives d'une commande
+  r.post('/store/purchase-orders/:id/files', requirePerm('store.purchase'), action(z.object({ attachment_id: zId }), async (x, d, req) => { await P.attachToPo(x, await P.lockPo(x, req.params.id, null, ''), d.attachment_id); return poDetail(x.c, x.clubId, req.params.id); }));
+  r.post('/store/purchase-orders/:id/files/:file/remove', requirePerm('store.purchase'), action(null, async (x, _d, req) => { await P.detachFromPo(x, req.params.id, qs.int(req.params.file) ?? 0); return poDetail(x.c, x.clubId, req.params.id); }));
   r.get('/store/purchase-orders/:id/pdf', requireAny('store.purchase', 'store.finance.read', 'store.validate'), ah(async (req, res) => {
     const o = await poDetail(pool, cid(req), qs.int(req.params.id) ?? 0); const s = (await supplierRows(pool, cid(req), o.supplier_id))[0];
     const buf = await purchaseOrderPdf(o, s, await clubBrand(cid(req)), await settings(req), req.user!.full_name);
@@ -131,7 +145,7 @@ export function storePurchaseRoutes(r: Router) {
     await audit(req, 'create', 'attachments', a.id, null, a, 'Justificatif du Store'); res.status(201).json(a);
   }));
   r.get('/store/attachments/:id', READ, ah(async (req, res) => {
-    const a = await one<any>(`SELECT * FROM attachments a WHERE a.id=$1 AND a.club_id=$2 AND (a.uploaded_by=$3 OR EXISTS (SELECT 1 FROM store_purchase_invoices f WHERE f.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_receptions x WHERE x.attachment_id=a.id))`, [qs.int(req.params.id) ?? 0, cid(req), req.user!.id]);
+    const a = await one<any>(`SELECT * FROM attachments a WHERE a.id=$1 AND a.club_id=$2 AND (a.uploaded_by=$3 OR EXISTS (SELECT 1 FROM store_purchase_invoices f WHERE f.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_receptions x WHERE x.attachment_id=a.id) OR EXISTS (SELECT 1 FROM store_po_files x WHERE x.attachment_id=a.id))`, [qs.int(req.params.id) ?? 0, cid(req), req.user!.id]);
     if (!a) throw new HttpError(404, 'Pièce introuvable.');
     res.setHeader('Content-Type', a.mime); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(a.filename)}"`); res.end(await readAttachment(a.storage_name));
   }));

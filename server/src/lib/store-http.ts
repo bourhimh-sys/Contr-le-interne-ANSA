@@ -7,7 +7,8 @@ import { opt, zDate, zId, zText } from './crud.js';
 import type { Permission } from './permissions.js';
 import { openStore, settingsOf, type Ctx } from './store.js';
 import { refreshStoreAlerts } from './store-alerts.js';
-import { periodOf, type Filter } from './store-stats.js';
+import { periodOf, type Filter, type StockScope } from './store-stats.js';
+import { DEST_KEYS } from './store-core.js';
 
 /** Au moins un des droits cités. */
 export const requireAny = (...perms: Permission[]): RequestHandler => (req, _res, next) => {
@@ -48,6 +49,9 @@ export const zMoney = z.number().int('Montant en centimes entier').min(0, 'Monta
 export const zPrice = zMoney.min(1, 'Montant supérieur à zéro attendu');
 export const zReason = zText(500).min(5, 'Motif obligatoire (5 caractères minimum)');
 export const zNote = opt(zText(500));
+export const zSpace = z.enum(['premiere', 'ecole', 'jeunes', 'store']);
+/** Espace demandé : l'un des quatre, `equipements` (les trois espaces sportifs) ou `tous` (stock consolidé du club). */
+export const scopeParam = (req: any): StockScope | undefined => { const s = String(req.query.scope ?? req.query.space ?? ''); return ([...DEST_KEYS, 'equipements', 'tous'] as string[]).includes(s) ? (s as StockScope) : undefined; };
 export const withReason = z.object({ reason: zReason });
 export const withNote = z.object({ note: zNote });
 
@@ -59,6 +63,6 @@ export const qs = { int, date, text };
 export const page = (req: any, max = 200) => ({ limit: Math.min(max, int(req.query.limit) ?? 50), offset: Math.max(0, Number(req.query.offset) || 0) });
 export function filterOf(req: any): { period: ReturnType<typeof periodOf>; filter: Filter & { from: string; to: string } } {
   const period = periodOf(text(req.query.period), date(req.query.from), date(req.query.to));
-  return { period, filter: { clubId: req.user.club_id, from: period.from, to: period.to, productId: int(req.query.product), categoryId: int(req.query.category), sellerId: int(req.query.seller), supplierId: int(req.query.supplier) } };
+  return { period, filter: { clubId: req.user.club_id, from: period.from, to: period.to, productId: int(req.query.product), categoryId: int(req.query.category), sellerId: int(req.query.seller), supplierId: int(req.query.supplier), space: scopeParam(req) } };
 }
 export { opt, zDate, zId, zText };

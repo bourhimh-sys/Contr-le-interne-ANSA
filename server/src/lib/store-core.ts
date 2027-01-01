@@ -6,8 +6,8 @@ import { round2 } from './kpi-core.js';
 export type Valuation = 'cmp' | 'fifo';
 export const VALUATION_LABELS: Record<Valuation, string> = { cmp: 'Coût moyen pondéré (CMP)', fifo: 'Premier entré, premier sorti (FIFO)' };
 
-export type MoveType = 'ouverture' | 'reception' | 'achat' | 'retour_client' | 'reintegration' | 'inventaire_plus' | 'retour_dotation'
-  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur' | 'dotation';
+export type MoveType = 'ouverture' | 'reception' | 'achat' | 'retour_client' | 'reintegration' | 'inventaire_plus' | 'retour_dotation' | 'transfert_entree'
+  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur' | 'dotation' | 'transfert_sortie';
 export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' | 'sortie'; manual?: boolean }[] = [
   { value: 'reception', label: 'Réception d’une commande fournisseur', direction: 'entree' },
   { value: 'achat', label: 'Achat de marchandises', direction: 'entree' },
@@ -16,8 +16,10 @@ export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' |
   { value: 'inventaire_plus', label: 'Correction d’inventaire validée (excédent)', direction: 'entree' },
   { value: 'ouverture', label: 'Stock d’ouverture (mise en service)', direction: 'entree' },
   { value: 'retour_dotation', label: 'Équipement restitué', direction: 'entree' },
+  { value: 'transfert_entree', label: 'Transfert reçu d’un autre espace', direction: 'entree' },
   { value: 'vente', label: 'Vente', direction: 'sortie' },
-  { value: 'dotation', label: 'Dotation (joueur, staff, équipe)', direction: 'sortie' },
+  { value: 'transfert_sortie', label: 'Transfert vers un autre espace', direction: 'sortie' },
+  { value: 'dotation', label: 'Distribution interne', direction: 'sortie' },
   { value: 'defectueux', label: 'Produit défectueux', direction: 'sortie', manual: true },
   { value: 'perte', label: 'Perte ou détérioration', direction: 'sortie', manual: true },
   { value: 'echantillon', label: 'Échantillon promotionnel', direction: 'sortie', manual: true },
@@ -61,22 +63,31 @@ export function partOf(total: number, done: number, n: number, whole: number) {
 }
 
 // ------------------------------------------------------------ Destination des articles et montant d'une commande
-export type Destination = 'store' | 'equipe' | 'ecole';
-export const DESTINATIONS: Record<Destination, string> = { store: 'Vente au Store', equipe: 'Équipes et staff', ecole: 'École de loisirs' };
-export const DEST_KEYS: Destination[] = ['store', 'equipe', 'ecole'];
-export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'Staff', equipe: 'Équipe' };
+/** Les quatre espaces de stock du club. Une ligne de stock (variante) appartient à un seul espace ; un produit peut être présent dans plusieurs. */
+export type Destination = 'premiere' | 'ecole' | 'jeunes' | 'store';
+export type Space = Destination;
+export const DESTINATIONS: Record<Destination, string> = { premiere: 'Première équipe', ecole: 'École de loisir', jeunes: 'Catégories de jeunes', store: 'Store des fans' };
+export const DEST_KEYS: Destination[] = ['premiere', 'ecole', 'jeunes', 'store'];
+/** Espaces d'équipement sportif : distributions internes, jamais de vente. */
+export const KIT_SPACES: Destination[] = ['premiere', 'ecole', 'jeunes'];
+export const TRANSFER_STATUS: Record<string, string> = { en_attente: 'À valider', valide: 'Exécuté', annule: 'Annulé' };
+export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'Staff', equipe: 'Équipe', categorie: 'Catégorie de jeunes', enfant: 'Participant de l’école' };
+/** Bénéficiaires possibles dans chaque espace. */
+export const SPACE_KINDS: Record<string, string[]> = { premiere: ['joueur', 'staff', 'equipe'], jeunes: ['joueur', 'categorie', 'staff'], ecole: ['enfant', 'staff'] };
 export const ISSUE_CONDITIONS: Record<string, string> = { reutilisable: 'Réutilisable (revient en stock)', hors_usage: 'Hors d’usage', perdu: 'Perdu' };
 export const TERM_TRIGGERS: Record<string, string> = { commande: 'À la commande', livraison: 'À la livraison', date: 'À une date fixe' };
 export const VAT_RATES = [0, 7, 10, 14, 20];
 
-export interface PartLine { destination: Destination; qty: number; unit_cost_cents: number }
+export interface PartLine { destination: Destination; qty: number; unit_cost_cents: number; discount_cents?: number | null }
+/** Montant d'une ligne = quantité × prix unitaire − remise. */
+export const lineNet = (l: { qty: number; unit_cost_cents: number; discount_cents?: number | null }) => l.qty * l.unit_cost_cents - (l.discount_cents ?? 0);
 export interface OrderTotals { goods: number; fees: number; ht: number; vat: number; ttc: number; parts: { destination: Destination; goods: number; ht: number; ttc: number }[] }
 /**
  * Montant d'une commande et part de chaque destination. Les prix des lignes et les frais sont hors taxes dès qu'un taux de TVA est indiqué.
  * Frais et TVA sont répartis au prorata de la valeur des articles ; un article offert (prix nul) ne porte aucun coût.
  */
 export function orderTotals(lines: PartLine[], vatRate: number, fees: number): OrderTotals {
-  const by = DEST_KEYS.map((destination) => { const l = lines.filter((x) => x.destination === destination); return { destination, n: l.reduce((a, x) => a + x.qty, 0), goods: l.reduce((a, x) => a + x.qty * x.unit_cost_cents, 0) }; }).filter((p) => p.n > 0);
+  const by = DEST_KEYS.map((destination) => { const l = lines.filter((x) => x.destination === destination); return { destination, n: l.reduce((a, x) => a + x.qty, 0), goods: l.reduce((a, x) => a + lineNet(x), 0) }; }).filter((p) => p.n > 0);
   const goods = by.reduce((a, p) => a + p.goods, 0); const share = allocate(fees, by.map((p) => (goods > 0 ? p.goods : p.n)));
   const ht = by.map((p, i) => p.goods + share[i]); const vat = Math.round(((goods + fees) * vatRate) / 100); const tax = allocate(vat, ht);
   return { goods, fees, ht: goods + fees, vat, ttc: goods + fees + vat, parts: by.map((p, i) => ({ destination: p.destination, goods: p.goods, ht: ht[i], ttc: ht[i] + tax[i] })) };
