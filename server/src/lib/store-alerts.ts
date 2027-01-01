@@ -1,7 +1,7 @@
 // Store : alertes automatiques, enregistrées dans les alertes du club (origine « store ») et résolues d'elles-mêmes quand leur cause disparaît.
 import { q, one } from '../db/index.js';
 import { addDays, todayCasablanca } from './kpi-core.js';
-import { byProduct, stockVariants, type StockVariant } from './store-stats.js';
+import { byProduct, lateOrders, stockVariants, type StockVariant } from './store-stats.js';
 import { nearLimit } from './store-core.js';
 import { dfr } from './store.js';
 
@@ -14,7 +14,7 @@ const DEFAULT_DELIVERY_DAYS = 30;
 /** Situations à signaler aujourd'hui. Un produit jamais approvisionné n'est pas « épuisé » : il figure dans la liste de réapprovisionnement. */
 export async function currentAlerts(clubId: number, near: number, today = todayCasablanca()): Promise<StoreAlert[]> {
   const out: StoreAlert[] = []; const names = (l: StockVariant[], f: (v: StockVariant) => string = (v) => v.variant_label || 'variante unique') => l.map(f).join(', ');
-  for (const p of byProduct(await stockVariants(clubId, near), near)) {
+  for (const p of byProduct(await stockVariants(clubId, near, { scope: 'stock' }), near)) {
     const title = `« ${p.name} » (${p.sku})`; const add = (type: StoreAlertType, priority: StoreAlert['priority'], reason: string) => out.push({ key: `store|${type}|${p.product_id}`, type, priority, reason, product_id: p.product_id });
     const neg = p.variants.filter((v) => v.qty < 0);
     if (neg.length) add('negatif', 'haute', `Stock négatif pour ${title} : ${names(neg, (v) => `${v.variant_label || 'stock'} ${v.qty}`)}. Régularisez par une réception ou un inventaire.`);
@@ -33,9 +33,8 @@ export async function currentAlerts(clubId: number, near: number, today = todayC
   for (const i of await q<any>(`SELECT i.id, i.number, COUNT(*)::int n, SUM(GREATEST(l.counted_qty-l.theoretical_qty,0))::int plus, SUM(GREATEST(l.theoretical_qty-l.counted_qty,0))::int minus FROM store_inventories i JOIN store_inventory_lines l ON l.inventory_id=i.id
       WHERE i.club_id=$1 AND i.status='a_valider' AND i.kind='physique' AND l.counted_qty IS NOT NULL AND l.counted_qty<>l.theoretical_qty GROUP BY i.id, i.number`, [clubId]))
     out.push({ key: `store|inventaire|${i.id}`, type: 'inventaire', priority: i.minus > 0 ? 'haute' : 'moyenne', doc: { type: 'inventaire', id: i.id }, reason: `Inventaire ${i.number} : ${i.n} écart(s) à examiner (${i.minus} unité(s) manquante(s), ${i.plus} excédentaire(s)).` });
-  for (const o of await q<any>(`SELECT o.id, o.number, o.status, o.expected_date, o.ordered_on, t.name FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id
-      WHERE o.club_id=$1 AND o.status IN ('commandee','partielle') AND COALESCE(o.expected_date, o.ordered_on + $3::int) < $2::date`, [clubId, today, DEFAULT_DELIVERY_DAYS]))
-    out.push({ key: `store|commande|${o.id}`, type: 'commande', priority: 'haute', doc: { type: 'commande', id: o.id }, reason: `Commande fournisseur ${o.number} (${o.name}) ${o.status === 'partielle' ? 'partiellement reçue' : 'non réceptionnée'} : ${o.expected_date ? `livraison prévue le ${dfr(o.expected_date)}` : `passée le ${dfr(o.ordered_on)}, sans date de livraison`}.` });
+  for (const o of await lateOrders(clubId, today, DEFAULT_DELIVERY_DAYS))
+    out.push({ key: `store|commande|${o.id}`, type: 'commande', priority: 'haute', doc: { type: 'commande', id: o.id }, reason: `Commande fournisseur ${o.number} (${o.supplier}) ${o.status === 'partielle' ? 'partiellement reçue' : 'non réceptionnée'} : ${o.expected ? `livraison prévue le ${dfr(o.expected)}` : `passée le ${dfr(o.ordered_on)}, sans date de livraison`}.` });
   return out;
 }
 

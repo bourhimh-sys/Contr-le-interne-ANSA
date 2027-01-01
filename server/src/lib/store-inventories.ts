@@ -11,7 +11,7 @@ export async function createInventory(x: Ctx, d: InventoryIn) {
   if (!s.all && !pick) throw new HttpError(400, 'Choisissez les produits à inventorier.');
   // produits en catalogue, et tout produit retiré du catalogue dont il reste du stock
   const rows = await all(x.c, `SELECT v.id, v.stock_qty, v.stock_value_cents, v.last_cost_cents, p.purchase_price_cents, EXISTS (SELECT 1 FROM store_moves m WHERE m.variant_id=v.id) used FROM store_variants v JOIN store_products p ON p.id=v.product_id
-    WHERE v.club_id=$1 AND ((v.active AND p.deleted_at IS NULL AND p.archived_at IS NULL) OR v.stock_qty <> 0)
+    WHERE v.club_id=$1 AND p.destination<>'ecole' AND ((v.active AND p.deleted_at IS NULL AND p.archived_at IS NULL) OR v.stock_qty <> 0)
       AND ($2::boolean OR p.category_id = ANY($3::int[]) OR p.subcategory_id = ANY($3::int[]) OR p.id = ANY($4::int[]) OR v.id = ANY($5::int[])) ORDER BY p.name, v.id FOR UPDATE OF v`,
     [x.clubId, !!s.all, s.category_ids ?? [], s.product_ids ?? [], s.variant_ids ?? []]);
   const list = d.kind === 'ouverture' ? rows.filter((r) => !r.used) : rows;

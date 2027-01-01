@@ -7,7 +7,7 @@ import { addDays, todayCasablanca } from './kpi-core.js';
 import { all, one, openStore, setupStore, type Ctx } from './store.js';
 import { createProduct, saveCustomer } from './store-catalog.js';
 import { createInventory, manualMove, saveCounts, submitInventory, validateInventory } from './store-inventories.js';
-import { addInvoice, createReception, payExpense, placePo, savePo, saveSupplier, submitPo, validatePo, validateReception } from './store-purchases.js';
+import { addInvoice, createReception, payInvoice, placePo, savePo, saveSupplier, submitPo, validatePo, validateReception } from './store-purchases.js';
 import { confirmOrder, createOrder, createReturn, createSale } from './store-sales.js';
 
 interface DemoUser { id: number; role: string; name: string }
@@ -68,7 +68,7 @@ export async function seedDemoStore(clubId: number, accounts: { bank: number }, 
       }
       if (invoice) {
         const t = await one(c, 'SELECT SUM(qty*unit_cost_cents)::bigint s FROM store_purchase_order_lines WHERE order_id=$1', [o.id]); await addInvoice(resp, o.id, { invoice_no: invoice, invoice_date: expected, due_date: addDays(expected, 30), amount_cents: Number(t.s) + M(shipping) });
-        const f = await one(c, 'SELECT id, expense_id FROM store_purchase_invoices WHERE order_id=$1', [o.id]); const d = addDays(expected, 25); if (d <= end) await payExpense(pay, f.expense_id, { payment_date: d, amount_cents: Number(t.s) + M(shipping), account_id: accounts.bank, method: 'Virement' }, ['store_purchase_invoices', f.id]);
+        const f = await one(c, 'SELECT id FROM store_purchase_invoices WHERE order_id=$1', [o.id]); const d = addDays(expected, 25); if (d <= end) await payInvoice(pay, f.id, { payment_date: d, amount_cents: Number(t.s) + M(shipping), account_id: accounts.bank, method: 'Virement' });
       }
     };
     const k1 = await saveCustomer(sell, null, { last_name: 'Client Un (fictif)', first_name: 'Exemple', phone: '0600000001' }), k2 = await saveCustomer(sell, null, { last_name: 'Association Exemple (fictive)', phone: '0600000002', email: 'asso@exemple.ma' });

@@ -310,7 +310,7 @@ finance.get('/expenses/:id', requirePerm('finance.read'), ah(async (req, res) =>
   await depOf(req, 'expenses', req.params.id);
   const e = await one(`${EXP_SELECT} WHERE e.id=$1 AND e.club_id=$2`, [req.params.id, cid(req)]);
   if (!e) throw new HttpError(404, 'Dépense introuvable.');
-  const payments = await q(`SELECT p.*, a.name account_name, (SELECT id FROM bank_movements m WHERE m.payment_id=p.id) movement_id FROM expense_payments p JOIN bank_accounts a ON a.id=p.account_id WHERE expense_id=$1 ORDER BY payment_date`, [req.params.id]);
+  const payments = await q(`SELECT p.*, a.name account_name, (SELECT id FROM bank_movements m WHERE m.payment_id=COALESCE(p.group_id, p.id)) movement_id FROM expense_payments p JOIN bank_accounts a ON a.id=p.account_id WHERE expense_id=$1 ORDER BY payment_date`, [req.params.id]);
   res.json({ ...withExpStatus(e), payments });
 }));
 
@@ -396,6 +396,7 @@ finance.delete('/payments/:id', requirePerm('finance.write'), ah(async (req, res
   const x = await one<any>('SELECT p.*, e.validated_at FROM expense_payments p JOIN expenses e ON e.id=p.expense_id WHERE p.id=$1 AND e.club_id=$2', [req.params.id, cid(req)]);
   if (!x) throw new HttpError(404, 'Paiement introuvable.');
   assertCanEditValidated(req, x, reason); await assertPeriodOpen(cid(req), x.payment_date);
+  if (x.group_id) throw new HttpError(409, 'Ce paiement fait partie d’un versement réparti entre plusieurs dépenses : annulez-le depuis la commande fournisseur (Store > Achats et fournisseurs).');
   if (await one('SELECT id FROM bank_movements WHERE payment_id=$1', [x.id])) throw new HttpError(409, "Paiement rapproché avec un relevé : annulez d'abord le rapprochement.");
   await q('DELETE FROM expense_payments WHERE id=$1', [x.id]);
   await audit(req, 'delete', 'expense_payments', x.id, x, null, reason);
@@ -466,8 +467,9 @@ finance.get('/reconciliation', requirePerm('finance.read'), ah(async (req, res) 
   const movements = await q<any>('SELECT * FROM bank_movements WHERE account_id=$1 AND receipt_id IS NULL AND payment_id IS NULL ORDER BY mv_date', [accountId]);
   const receipts = await q<any>(`SELECT rr.id, rr.receipt_date d, rr.amount_cents, r.reference, tp.name tiers FROM revenue_receipts rr JOIN revenues r ON r.id=rr.revenue_id LEFT JOIN third_parties tp ON tp.id=r.third_party_id
     WHERE rr.account_id=$1 AND NOT r.cancelled AND rr.kind<>'compensation' AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.receipt_id=rr.id) ORDER BY rr.receipt_date`, [accountId]);
-  const payments = await q<any>(`SELECT ep.id, ep.payment_date d, ep.amount_cents, e.reference, tp.name tiers FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id LEFT JOIN third_parties tp ON tp.id=e.third_party_id
-    WHERE ep.account_id=$1 AND NOT e.cancelled AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.payment_id=ep.id) ORDER BY ep.payment_date`, [accountId]);
+  // un versement réparti entre plusieurs dépenses = une seule ligne, du montant débité
+  const payments = await q<any>(`SELECT COALESCE(ep.group_id, ep.id) id, MIN(ep.payment_date) d, SUM(ep.amount_cents)::bigint amount_cents, string_agg(e.reference, ', ' ORDER BY e.id) reference, MIN(tp.name) tiers FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id LEFT JOIN third_parties tp ON tp.id=e.third_party_id
+    WHERE ep.account_id=$1 AND NOT e.cancelled AND NOT EXISTS (SELECT 1 FROM bank_movements m WHERE m.payment_id=COALESCE(ep.group_id, ep.id)) GROUP BY 1 ORDER BY 2, 1`, [accountId]);
   const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
   const suggestions = movements.map((m) => {
     // sortie d'argent : paiement d'une dépense ou remboursement d'un client du Store (encaissement négatif)
@@ -488,7 +490,7 @@ finance.post('/movements/:id/reconcile', requirePerm('treasury.write'), ah(async
     if (!r) throw new HttpError(404, 'Encaissement introuvable.');
     if (r.account_id !== m.account_id || r.amount_cents !== m.amount_cents) throw new HttpError(400, 'Compte ou montant différent : rapprochement refusé.');
   } else {
-    const p = await one<any>('SELECT ep.* FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id WHERE ep.id=$1 AND e.club_id=$2', [d.payment_id, cid(req)]);
+    const p = await one<any>('SELECT ep.id, ep.account_id, (SELECT SUM(amount_cents) FROM expense_payments g WHERE g.id=ep.id OR g.group_id=ep.id)::bigint amount_cents FROM expense_payments ep JOIN expenses e ON e.id=ep.expense_id WHERE ep.id=$1 AND COALESCE(ep.group_id, ep.id)=ep.id AND e.club_id=$2', [d.payment_id, cid(req)]);
     if (!p) throw new HttpError(404, 'Paiement introuvable.');
     if (p.account_id !== m.account_id || p.amount_cents !== -m.amount_cents) throw new HttpError(400, 'Compte ou montant différent : rapprochement refusé.');
   }

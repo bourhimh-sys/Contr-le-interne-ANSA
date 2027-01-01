@@ -28,7 +28,7 @@ export const withLabel = (name: string, variant?: string | null) => (variant ? `
 
 export interface StoreSettings {
   club_id: number; store_name: string; department_id: number; revenue_category_id: number; purchase_category_id: number; cash_account_id: number;
-  valuation: Valuation; near_min_pct: number; seller_max_discount_pct: number; separation_duties: boolean; receipt_footer: string | null; created_at: any;
+  valuation: Valuation; team_category_id: number | null; team_department_id: number | null; default_vat_rate: number; near_min_pct: number; seller_max_discount_pct: number; separation_duties: boolean; receipt_footer: string | null; created_at: any;
 }
 
 // ------------------------------------------------------------ Paramétrage initial (explicite, par l'administrateur)
@@ -121,7 +121,7 @@ export async function once<T extends { id: number }>(x: Ctx, key: string | null 
 }
 
 const DOCS = {
-  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3],
+  mouvement: ['MVT', 6], vente: ['VTE', 5], commande_client: ['CMD', 4], commande_fournisseur: ['CDF', 4], reception: ['BR', 4], retour: ['RET', 4], avoir: ['AVO', 4], inventaire: ['INV', 3], dotation: ['DOT', 4],
 } as const;
 /** Numéro de document : PRÉFIXE-AAAA-00001, continu par club et par année, jamais réutilisé. */
 export async function nextNo(x: Ctx, kind: keyof typeof DOCS, date = x.today) {
@@ -162,7 +162,7 @@ export async function usableMethod(x: Ctx, methodId: number, date: string) {
 
 // ------------------------------------------------------------ Variantes et disponibilité
 export const VARIANT_SELECT = `SELECT v.*, p.sku, p.name product_name, p.status product_status, p.archived_at, p.deleted_at, p.sale_price_cents product_price_cents,
-    COALESCE(v.sale_price_cents, p.sale_price_cents) price_cents, p.purchase_price_cents, p.min_stock product_min, p.max_stock product_max, p.category_id, p.supplier_id,
+    COALESCE(v.sale_price_cents, p.sale_price_cents) price_cents, p.purchase_price_cents, p.min_stock product_min, p.max_stock product_max, p.category_id, p.supplier_id, p.destination, p.school_kind,
     ${VLABEL} variant_label
   FROM store_variants v JOIN store_products p ON p.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id`;
 /** Variantes verrouillées dans l'ordre des identifiants (jamais d'interblocage) ; erreur si l'une n'appartient pas au Store du club. */
@@ -197,7 +197,7 @@ export function forceNote(x: Ctx, note: string | null | undefined, lacking: Lack
 export interface MoveInput {
   variantId: number; type: MoveType; qty: number;             // quantité positive ; le sens vient du type
   reason: string; date?: string;
-  doc?: { type: 'vente' | 'reception' | 'retour' | 'inventaire' | 'sortie' | 'entree'; id?: number | null; ref?: string | null };
+  doc?: { type: 'vente' | 'reception' | 'retour' | 'inventaire' | 'sortie' | 'entree' | 'dotation'; id?: number | null; ref?: string | null };
   cost?: number;                                              // entrée : coût total ; retour au fournisseur : coût d'origine à reprendre
   force?: string | null;                                      // justification de l'administrateur (sortie supérieure au stock ou aux quantités libres)
   layerMoveId?: number | null;                                // retour au fournisseur (FIFO) : lot à reprendre
@@ -209,6 +209,7 @@ export async function applyMove(x: Ctx, m: MoveInput): Promise<MoveResult> {
   if (!Number.isInteger(m.qty) || m.qty <= 0) throw new HttpError(400, 'Quantité invalide.');
   await assertPeriodOpen(clubId, date, c as any);
   const v = (await lockVariants(x, [m.variantId])).get(m.variantId)!;
+  if (v.destination === 'ecole') throw new HttpError(409, `« ${variantName(v)} » est destiné à l’école de loisirs : son stock se gère dans le module École (Équipements).`);
   const layers = st.valuation === 'fifo' ? (await all(c, 'SELECT id, qty_left qty, value_left_cents value, move_id FROM store_layers WHERE variant_id=$1 AND qty_left > 0 ORDER BY id', [v.id])) : undefined;
   const s = { qty: v.stock_qty as number, value: v.stock_value_cents as number, layers };
   let cost = 0, adjust = 0, change = 0, qty = 0, value = 0, forced: string | null = null, newLayer: { qty: number; value: number } | null = null;

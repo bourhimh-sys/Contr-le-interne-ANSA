@@ -2,13 +2,14 @@
 // les trois versions portent donc exactement les mêmes chiffres. Les colonnes de coût et de marge (cost) sont retirées aux
 // utilisateurs qui n'ont pas accès aux finances du Store.
 import ExcelJS from 'exceljs';
-import { q } from '../db/index.js';
+import { pool, q } from '../db/index.js';
 import { HttpError } from './http.js';
 import { createPdf, type Brand, type Pdf } from './pdf.js';
 import { todayCasablanca } from './kpi-core.js';
 import { CONDITIONS, INVENTORY_STATUS, MOVE_TYPES, moveLabel, PO_STATUS, RETURN_MOTIVES, SETTLEMENTS, STOCK_STATES, VALUATION_LABELS, type Valuation } from './store-core.js';
 import { byProduct, figures, profitability, reconciliation, replenishment, salesCount, stockBridge, stockVariants, supplierStats, type Filter } from './store-stats.js';
 import { dfr, VLABEL, withLabel } from './store.js';
+import { holders, issueLines } from './store-equipment.js';
 
 export type ColType = 'text' | 'int' | 'money' | 'pct' | 'date';
 export interface RCol { k: string; h: string; w: number; t?: ColType; cost?: boolean }
@@ -34,7 +35,7 @@ export const STORE_REPORTS: Def[] = [
     key: 'stock', label: 'État actuel du stock', description: 'Quantités par produit, taille et couleur, réservations, seuils, valeur au coût. Possible à une date passée.', period: false, perms: ['store.stock', 'store.manage', 'store.finance.read'], filters: ['category', 'product', 'supplier'],
     async build(c) {
       if (c.asOf && c.asOf < todayCasablanca()) {
-        const p: any[] = [c.clubId, c.asOf]; let w = '';
+        const p: any[] = [c.clubId, c.asOf]; let w = ` AND p.destination='store'`;
         if (c.filter.categoryId) { p.push(c.filter.categoryId); w += ` AND (p.category_id=$${p.length} OR p.subcategory_id=$${p.length})`; } if (c.filter.productId) { p.push(c.filter.productId); w += ` AND p.id=$${p.length}`; } if (c.filter.supplierId) { p.push(c.filter.supplierId); w += ` AND p.supplier_id=$${p.length}`; }
         const rows = (await q<any>(`SELECT p.sku, p.name, ${VLABEL} variant_label, k.name category, SUM(m.qty)::int qty, SUM(m.value_cents)::bigint value_cents FROM store_moves m JOIN store_variants v ON v.id=m.variant_id JOIN store_products p ON p.id=m.product_id JOIN store_categories k ON k.id=p.category_id LEFT JOIN store_sizes z ON z.id=v.size_id
           WHERE m.club_id=$1 AND m.move_date<=$2${w} GROUP BY p.sku, p.name, k.name, k.sort, z.label, z.sort, v.color, v.model, v.id HAVING SUM(m.qty)<>0 OR SUM(m.value_cents)<>0 ORDER BY k.sort, k.name, p.name, z.sort, v.id`, p)).map((r) => ({ ...r, product: withLabel(r.name, r.variant_label), unit: r.qty ? Math.round(r.value_cents / r.qty) : null }));
@@ -107,11 +108,11 @@ export const STORE_REPORTS: Def[] = [
     key: 'achats', label: 'Rapport des achats', description: 'Commandes fournisseurs, réceptions, factures et paiements de la période.', period: true, perms: FIN, filters: ['supplier'],
     async build(c) {
       const p = [c.clubId, c.from, c.to, c.filter.supplierId ?? null];
-      const orders = await q<any>(`SELECT o.number, o.order_date, t.name supplier, o.status, o.expected_date, (SELECT SUM(qty*unit_cost_cents) FROM store_purchase_order_lines WHERE order_id=o.id)::bigint + o.shipping_cents + o.other_cents total_cents, (SELECT COALESCE(SUM(l.cost_cents),0) FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id WHERE r.order_id=o.id AND r.status='validee')::bigint received_cents,
+      const orders = await q<any>(`SELECT o.number, o.order_date, t.name supplier, o.status, o.expected_date, ROUND(((SELECT SUM(qty*unit_cost_cents) FROM store_purchase_order_lines WHERE order_id=o.id) + o.shipping_cents + o.other_cents) * (1 + o.vat_rate/100))::bigint total_cents, (SELECT COALESCE(SUM(l.cost_cents),0) FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id WHERE r.order_id=o.id AND r.status='validee')::bigint received_cents,
           (SELECT COALESCE(SUM(amount_cents),0) FROM store_purchase_invoices WHERE order_id=o.id AND cancelled_at IS NULL)::bigint invoiced_cents FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id WHERE o.club_id=$1 AND o.order_date BETWEEN $2 AND $3 AND ($4::int IS NULL OR o.supplier_id=$4) ORDER BY o.order_date, o.id`, p);
       const rec = (await q<any>(`SELECT r.number, r.reception_date, t.name supplier, o.number order_no, r.delivery_ref, pr.sku, pr.name, ${VLABEL} variant_label, l.qty_received, l.qty_refused, l.qty_received-l.qty_refused accepted, l.cost_cents FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id LEFT JOIN store_purchase_orders o ON o.id=r.order_id JOIN store_suppliers s ON s.id=r.supplier_id JOIN third_parties t ON t.id=s.third_party_id
           JOIN store_variants v ON v.id=l.variant_id JOIN store_products pr ON pr.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id WHERE r.club_id=$1 AND r.status='validee' AND r.reception_date BETWEEN $2 AND $3 AND ($4::int IS NULL OR r.supplier_id=$4) ORDER BY r.reception_date, r.id, l.id`, p)).map((r) => ({ ...r, product: `${r.sku} ${withLabel(r.name, r.variant_label)}`, source: r.order_no ?? 'Achat direct' }));
-      const inv = await q<any>(`SELECT f.invoice_no, f.invoice_date, f.due_date, t.name supplier, e.reference, f.amount_cents, x.paid paid_cents, f.amount_cents-x.paid rest_cents FROM store_purchase_invoices f JOIN expenses e ON e.id=f.expense_id JOIN store_suppliers s ON s.id=f.supplier_id JOIN third_parties t ON t.id=s.third_party_id JOIN LATERAL (SELECT COALESCE(SUM(amount_cents),0)::bigint paid FROM expense_payments WHERE expense_id=f.expense_id) x ON TRUE
+      const inv = await q<any>(`SELECT f.invoice_no, f.invoice_date, f.due_date, t.name supplier, x.reference, f.amount_cents, x.paid paid_cents, f.amount_cents-x.paid rest_cents FROM store_purchase_invoices f JOIN store_suppliers s ON s.id=f.supplier_id JOIN third_parties t ON t.id=s.third_party_id JOIN LATERAL (SELECT string_agg(e.reference, ', ' ORDER BY e.id) reference, COALESCE(SUM((SELECT SUM(amount_cents) FROM expense_payments WHERE expense_id=e.id)),0)::bigint paid FROM store_invoice_parts k JOIN expenses e ON e.id=k.expense_id WHERE k.invoice_id=f.id) x ON TRUE
           WHERE f.club_id=$1 AND f.cancelled_at IS NULL AND f.invoice_date BETWEEN $2 AND $3 AND ($4::int IS NULL OR f.supplier_id=$4) ORDER BY f.invoice_date, f.id`, p);
       return {
         cards: [card('Commandes', fmtNum(orders.filter((o) => o.status !== 'annulee').length)), card('Reçu en stock', fmtMoney(sum(rec, 'cost_cents'))), card('Facturé', fmtMoney(sum(inv, 'amount_cents'))), card('Reste à payer', fmtMoney(sum(inv, 'rest_cents')))],
@@ -195,12 +196,27 @@ export const STORE_REPORTS: Def[] = [
   {
     key: 'ruptures', label: 'Produits en rupture et à réapprovisionner', description: 'Variantes épuisées, au seuil ou proches du seuil, avec la quantité conseillée.', period: false, perms: ['store.stock', 'store.manage', 'store.finance.read'], filters: ['category', 'supplier'],
     async build(c) {
-      const products = byProduct(await stockVariants(c.clubId, c.near, { categoryId: c.filter.categoryId }), c.near).filter((p) => !c.filter.supplierId || p.supplier_id === c.filter.supplierId);
+      const products = byProduct(await stockVariants(c.clubId, c.near, { categoryId: c.filter.categoryId, scope: 'stock' }), c.near).filter((p) => !c.filter.supplierId || p.supplier_id === c.filter.supplierId);
       const rows = replenishment(products, c.near).map((r) => ({ ...r, state_label: r.never ? 'Jamais approvisionné' : STOCK_STATES[r.state], cost: r.unit_cost_cents == null ? null : r.unit_cost_cents * r.suggested })).sort((a, b) => a.qty - b.qty || a.label.localeCompare(b.label, 'fr'));
       return {
         cards: [card('Variantes épuisées', fmtNum(rows.filter((r) => r.qty <= 0).length)), card('Au seuil ou en dessous', fmtNum(rows.filter((r) => r.state === 'sous_seuil').length)), card('Approchent du seuil', fmtNum(rows.filter((r) => r.state === 'approche').length)), card('Unités conseillées', fmtNum(sum(rows, 'suggested')))],
         sections: [{ title: 'Liste de réapprovisionnement', cols: [{ k: 'sku', h: 'Référence', w: 12 }, { k: 'label', h: 'Produit', w: 30 }, { k: 'supplier', h: 'Fournisseur', w: 18 }, { k: 'qty', h: 'Stock', w: 7, t: 'int' }, { k: 'threshold', h: 'Seuil minimum', w: 17 }, { k: 'on_order', h: 'En commande', w: 10, t: 'int' }, { k: 'state_label', h: 'Situation', w: 17 }, { k: 'suggested', h: 'Quantité conseillée', w: 10, t: 'int' }, { k: 'cost', h: 'Coût estimé', w: 13, t: 'money', cost: true }], rows, total: totals(rows, ['suggested', 'cost'], ['label', 'Total']), empty: 'Aucun produit à réapprovisionner.' }],
         notes: ['Quantité conseillée : jusqu’au stock maximum (à défaut deux fois le minimum), moins les quantités déjà commandées. Un produit sans seuil est listé lorsqu’il est épuisé, sans quantité conseillée.'],
+      };
+    },
+  },
+  {
+    key: 'equipements', label: 'Équipements et dotations', description: 'Stock des équipements des équipes, remises de la période et équipements détenus par chacun.', period: true, perms: ['store.equip', 'store.manage', 'store.validate', 'store.finance.read'],
+    async build(c) {
+      const stock = (await stockVariants(c.clubId, c.near, { scope: 'equipe' })).filter((r) => r.used || r.qty !== 0 || r.on_order > 0); const out = await issueLines(pool, c.clubId, c.from, c.to); const held = await holders(pool, c.clubId);
+      return {
+        cards: [card('Équipements en stock', fmtNum(sum(stock, 'qty'))), card('Remis sur la période', fmtNum(sum(out, 'qty'))), card('Détenus aujourd’hui', fmtNum(sum(held, 'units'))), ...(c.money ? [card('Valeur en stock', fmtMoney(sum(stock, 'value_cents')))] : [])],
+        sections: [
+          { title: 'Stock des équipements, aujourd’hui', cols: [{ k: 'sku', h: 'Référence', w: 14 }, { k: 'label', h: 'Équipement', w: 36 }, { k: 'category', h: 'Catégorie', w: 18 }, { k: 'qty', h: 'En stock', w: 9, t: 'int' }, { k: 'on_order', h: 'Attendu', w: 9, t: 'int' }, { k: 'value_cents', h: 'Valeur', w: 14, t: 'money', cost: true }], rows: stock, total: totals(stock, ['qty', 'on_order', 'value_cents'], ['label', 'Total']), empty: 'Aucun équipement.' },
+          { title: 'Remises de la période', cols: [{ k: 'number', h: 'Remise', w: 13 }, { k: 'issue_date', h: 'Date', w: 10, t: 'date' }, { k: 'beneficiary', h: 'Bénéficiaire', w: 20 }, { k: 'label', h: 'Équipement', w: 28 }, { k: 'qty', h: 'Remis', w: 7, t: 'int' }, { k: 'reused', h: 'Rendu', w: 7, t: 'int' }, { k: 'worn', h: 'Hors d’usage', w: 8, t: 'int' }, { k: 'lost', h: 'Perdu', w: 7, t: 'int' }, { k: 'cost_cents', h: 'Coût', w: 13, t: 'money', cost: true }], rows: out, total: totals(out, ['qty', 'reused', 'worn', 'lost', 'cost_cents'], ['beneficiary', 'Total']), empty: 'Aucune remise sur la période.' },
+          { title: 'Équipements détenus aujourd’hui', cols: [{ k: 'beneficiary', h: 'Bénéficiaire', w: 22 }, { k: 'team', h: 'Équipe', w: 16 }, { k: 'list', h: 'Équipements', w: 46 }, { k: 'units', h: 'Nombre', w: 8, t: 'int' }, { k: 'lost', h: 'Perdus', w: 8, t: 'int' }], rows: held.map((h) => ({ ...h, list: h.items.map((i: any) => `${i.held} × ${i.label}`).join(', ') || '—' })), total: totals(held, ['units', 'lost'], ['beneficiary', 'Total']), empty: 'Personne ne détient d’équipement.' },
+        ],
+        notes: ['Les équipements remis ne sont ni des ventes ni des pertes du Store. Ceux de l’école de loisirs se suivent dans le module École.'],
       };
     },
   },

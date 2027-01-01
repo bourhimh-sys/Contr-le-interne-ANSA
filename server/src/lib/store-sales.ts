@@ -25,6 +25,7 @@ async function customerOf(x: Ctx, id: number | null | undefined) {
   return k;
 }
 function assertSellable(v: any) {
+  if (v.destination !== 'store') throw new HttpError(409, `« ${variantName(v)} » n’est pas destiné à la vente (équipes ou école de loisirs).`);
   if (v.deleted_at || v.archived_at || v.product_status !== 'actif' || !v.active) throw new HttpError(409, `« ${variantName(v)} » n’est plus en vente (produit ou variante inactif, archivé ou supprimé).`);
 }
 /** Prix du catalogue (ou prix convenu d'une commande), remises dans les limites autorisées, montant net strictement positif. */
@@ -296,6 +297,7 @@ export async function createReturn(x: Ctx, d: ReturnIn) {
     const vs = await lockVariants(x, d.lines.map((l) => { if (!l.variant_id) throw new HttpError(400, 'Choisissez le produit repris.'); return l.variant_id; }));
     for (const l of d.lines) {
       const v = vs.get(l.variant_id!)!; const unit = l.unit_amount_cents;
+      if (v.destination !== 'store') throw new HttpError(409, `« ${variantName(v)} » n’est pas un article vendu : enregistrez une restitution dans « Équipements et dotations ».`);
       if (unit == null || unit <= 0 || unit > v.price_cents) throw new HttpError(400, `« ${variantName(v)} » : la valeur unitaire reprise doit être comprise entre 0,01 MAD et le prix de vente actuel (${madTxt(v.price_cents)}).`);
       lines.push({ sale_line_id: null, product_id: v.product_id, variant_id: v.id, label: variantName(v), qty: l.qty, amount: unit * l.qty, cogs: Math.round(l.qty * (v.stock_qty > 0 ? v.stock_value_cents / v.stock_qty : fallbackCost(v))), condition: l.condition });
     }

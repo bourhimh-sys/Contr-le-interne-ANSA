@@ -341,13 +341,13 @@ describe('Clients', () => {
 
 describe('Rapports PDF et Excel', () => {
   it('chaque rapport s’affiche et s’exporte ; les montants Excel sont des nombres', async () => {
-    const list = await get('responsable_store', '/reports'); expect(list).toHaveLength(11); const P0 = `period=custom&from=${start}&to=${today}`;
+    const list = await get('responsable_store', '/reports'); expect(list).toHaveLength(12); const P0 = `period=custom&from=${start}&to=${today}`;
     for (const r of list) {
       const j = await get('responsable_store', `/reports/${r.key}?${P0}`); expect(j.sections.length, r.key).toBeGreaterThan(0); const pdf = await file('responsable_store', `/reports/${r.key}?format=pdf&${P0}`); expect(pdf.body.subarray(0, 5).toString(), r.key).toBe('%PDF-');
       const x = await file('responsable_store', `/reports/${r.key}?format=xlsx&${P0}`); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body); expect(wb.worksheets.length, r.key).toBe(j.sections.length + 1);
       if (r.key === 'ventes') { const ws = wb.worksheets[1]; const col = (ws.getRow(1).values as any[]).findIndex((h) => String(h).startsWith('Net')); expect(typeof ws.getRow(2).getCell(col).value).toBe('number'); }
     }
-    expect((await get('magasinier', '/reports')).map((r: any) => r.key)).toEqual(['stock', 'mouvements', 'inventaires', 'ruptures']); expect((await A.magasinier.get(`${S}/reports/rentabilite`)).status).toBe(403); expect((await A.responsable_store.get(`${S}/reports/inconnu`)).status).toBe(404);
+    expect((await get('magasinier', '/reports')).map((r: any) => r.key)).toEqual(['stock', 'mouvements', 'inventaires', 'ruptures', 'equipements']); expect((await A.magasinier.get(`${S}/reports/rentabilite`)).status).toBe(403); expect((await A.responsable_store.get(`${S}/reports/inconnu`)).status).toBe(404);
   });
   it('stock à une date passée, et états PDF du club', async () => {
     const r = await get('responsable_store', `/reports/stock?as_of=${start}`); expect(JSON.stringify(r)).toContain('Maillot Najah Souss'); const e = ok(await A.finance.get('/api/etats')); const text = JSON.stringify(e); expect(text).toContain('store_rentabilite');

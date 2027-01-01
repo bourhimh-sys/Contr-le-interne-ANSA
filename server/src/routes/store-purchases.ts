@@ -27,18 +27,20 @@ const supplierSchema = z.object({
   tax_info: opt(zText(200)), terms: opt(zText(1000)), lead_days: opt(z.number().int().min(0).max(365)), payment_days: opt(z.number().int().min(0).max(365)), status: z.enum(['actif', 'inactif']).optional(),
 });
 const poSchema = z.object({
-  supplier_id: zId, order_date: opt(zDate), expected_date: opt(zDate), lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300),
+  supplier_id: zId, order_date: opt(zDate), expected_date: opt(zDate), lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_cost_cents: zMoney, expected_date: opt(zDate) })).min(1, 'Ajoutez au moins un produit').max(600),
+  vat_rate: opt(z.number().min(0).max(100)), terms: opt(z.array(z.object({ label: zText(80).min(2), percent: z.number().positive().max(100), due_on: z.enum(['commande', 'livraison', 'date']), due_date: opt(zDate) })).max(12)),
   shipping_cents: opt(zMoney), other_cents: opt(zMoney), other_label: opt(zText(80)), notes: opt(zText(1000)), submit: z.boolean().optional(), client_ref: zRef,
 });
 const receptionSchema = z.object({
   reception_date: opt(zDate), delivery_ref: opt(zText(60)), notes: opt(zText(1000)), extra_cost_cents: opt(zMoney), client_ref: zRef,
-  lines: z.array(z.object({ order_line_id: zId, qty_received: z.number().int().min(0).max(100000), qty_refused: opt(z.number().int().min(0).max(100000)), refusal_reason: opt(zText(300)) })).min(1).max(300),
+  lines: z.array(z.object({ order_line_id: zId, qty_received: z.number().int().min(0).max(100000), qty_refused: opt(z.number().int().min(0).max(100000)), refusal_reason: opt(zText(300)) })).min(1).max(600),
 });
 const directSchema = z.object({
   supplier_id: zId, purchase_date: opt(zDate), invoice_no: zText(60).min(1, 'Numéro de facture ou de ticket obligatoire'), due_date: opt(zDate), extra_cost_cents: opt(zMoney), attachment_id: opt(zId), notes: opt(zText(1000)), client_ref: zRef,
   lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300),
 });
-const invoiceSchema = z.object({ supplier_id: opt(zId), invoice_no: zText(60).min(1, 'Numéro de facture obligatoire'), invoice_date: zDate, due_date: opt(zDate), amount_cents: zPrice, attachment_id: opt(zId), final: z.boolean().optional() });
+const invoiceSchema = z.object({ supplier_id: opt(zId), invoice_no: zText(60).min(1, 'Numéro de facture obligatoire'), invoice_date: zDate, due_date: opt(zDate), amount_cents: zPrice, attachment_id: opt(zId), final: z.boolean().optional(),
+  split: opt(z.object({ store: opt(zMoney), equipe: opt(zMoney), ecole: opt(zMoney) })) });
 const paySchema = z.object({ payment_date: opt(zDate), amount_cents: zPrice, account_id: zId, method: opt(zText(60)) });
 
 const supplierDetail = async (x: Ctx, id: number) => (await supplierRows(x.c, x.clubId, id))[0];
@@ -84,11 +86,11 @@ export function storePurchaseRoutes(r: Router) {
   step('cancel', 'store.purchase', withReason, (x, id, d) => P.cancelPo(x, id, d.reason));
   step('close', 'store.purchase', withReason, (x, id, d) => P.closePo(x, id, d.reason));
   step('invoices', 'store.purchase', invoiceSchema, async (x, id, d) => { await checkAttachment(x, d.attachment_id); await P.addInvoice(x, id, d); });
-  // acompte versé avant la facture : paiement de la dépense engagée par la commande
-  step('payments', 'store.pay', paySchema, async (x, id, d) => {
-    const o = await P.lockPo(x, id, ['commandee', 'partielle', 'receptionnee'], 'payée'); if (!o.expense_id) throw new HttpError(409, 'Cette commande est entièrement facturée : payez la facture correspondante.');
-    await P.payExpense(x, o.expense_id, d, ['store_purchase_orders', o.id]);
-  });
+  // tailles précisées après la commande, à quantités et montants inchangés
+  step('sizes', 'store.purchase', z.object({ lines: z.array(z.object({ variant_id: zId, qty: z.number().int().min(0).max(100000) })).min(1).max(600) }), (x, id, d) => P.resizePo(x, id, d.lines));
+  // versement : solde les factures de la commande, puis acompte sur ce qui reste à facturer
+  step('payments', 'store.pay', paySchema, (x, id, d) => P.payOrder(x, id, d));
+  r.post('/store/supplier-payments/:id/cancel', requirePerm('store.pay'), action(withReason, async (x, d, req) => { await P.cancelPayment(x, req.params.id, d.reason); return { ok: true }; }));
   r.get('/store/purchase-orders/:id/pdf', requireAny('store.purchase', 'store.finance.read', 'store.validate'), ah(async (req, res) => {
     const o = await poDetail(pool, cid(req), qs.int(req.params.id) ?? 0); const s = (await supplierRows(pool, cid(req), o.supplier_id))[0];
     const buf = await purchaseOrderPdf(o, s, await clubBrand(cid(req)), await settings(req), req.user!.full_name);
@@ -117,8 +119,7 @@ export function storePurchaseRoutes(r: Router) {
   r.get('/store/purchase-invoices', READ, ah(async (req, res) => { res.json(await invoiceRows(pool, cid(req), { unpaid: req.query.unpaid === '1', supplier_id: qs.int(req.query.supplier) })); }));
   r.post('/store/purchase-invoices/:id/cancel', requirePerm('store.purchase'), action(withReason, async (x, d, req) => { await P.cancelInvoice(x, req.params.id, d.reason); return (await invoiceRows(x.c, x.clubId, { id: req.params.id }))[0]; }));
   r.post('/store/purchase-invoices/:id/payments', requirePerm('store.pay'), action(paySchema, async (x, d, req) => {
-    const f = await first(x.c, 'SELECT id, expense_id, cancelled_at FROM store_purchase_invoices WHERE id=$1 AND club_id=$2', [req.params.id, x.clubId]); if (!f) throw new HttpError(404, 'Facture introuvable.'); if (f.cancelled_at) throw new HttpError(409, 'Cette facture est annulée.');
-    await P.payExpense(x, f.expense_id, d, ['store_purchase_invoices', f.id]); return (await invoiceRows(x.c, x.clubId, { id: f.id }))[0];
+    await P.payInvoice(x, req.params.id, d); return (await invoiceRows(x.c, x.clubId, { id: req.params.id }))[0];
   }));
 
   // ------------------------------------------------------------ Justificatifs (factures, bons de livraison)

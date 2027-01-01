@@ -83,7 +83,8 @@ export async function importAutonome(pg: PGlite, opts: { withDemo: boolean; file
       const common = tc.filter((c) => sc.includes(c));
       const missing = sc.filter((c) => !tc.includes(c));
       if (missing.length) throw new Error(`Colonnes de la sauvegarde absentes du serveur (${t} : ${missing.join(', ')}) : mettez d'abord le serveur à jour.`);
-      const rows = (await src.query(`SELECT ${common.map((c) => `"${c}"`).join(',')} FROM "${t}"`)).rows;
+      // par identifiant : une ligne qui en référence une autre de la même table (paiements d'un même versement) vient toujours après elle
+      const rows = (await src.query(`SELECT ${common.map((c) => `"${c}"`).join(',')} FROM "${t}"${common.includes('id') ? ' ORDER BY id' : ''}`)).rows;
       for (const r of rows) for (const f of deferred) if (r[f.col] != null) { later.push({ t, col: f.col, id: r.id, v: r[f.col] }); r[f.col] = null; }
       const list = common.map((c) => `"${c}"`).join(',');
       for (let k = 0; k < rows.length; k += 500)

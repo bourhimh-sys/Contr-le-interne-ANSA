@@ -31,7 +31,7 @@ Le schéma complet et commenté est dans `server/src/db/migrations/001_schema.sq
 
 Tableau de bord · Indicateurs (KPI) · Alertes · Rapports mensuels · Budget (saisie, versions, budget/réalisé) · Recettes et créances ·
 Dépenses et dettes · Trésorerie (situation, mouvements, rapprochement, prévisionnel, comptes) · Contrats · Importation ·
-Store & gestion du stock (13 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
+Store & gestion du stock (14 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
 
 ## 4. Rôles
 
@@ -45,7 +45,7 @@ Store & gestion du stock (13 écrans) · Performance sportive · Formation des j
 | Responsable de la formation | Formation, lecture sport et KPI |
 | Responsable administratif | Contrats, gouvernance, lecture financière |
 | Responsable du Store | Module Store seul : produits, stock, achats, ventes, retours, rapports ; valide ce qu'il n'a pas préparé lui-même |
-| Magasinier (Store) | Module Store seul : consultation du stock, entrées et sorties motivées, réceptions, comptages ; ne voit aucun coût |
+| Magasinier (Store) | Module Store seul : consultation du stock, entrées et sorties motivées, réceptions, comptages, remise des équipements ; ne voit aucun coût |
 | Vendeur (Store) | Module Store seul : catalogue, ventes, commandes clients, tickets ; ne voit aucun coût |
 | Auditeur | Lecture seule de tous les modules et du journal d'audit (sans données médicales) |
 
@@ -163,3 +163,21 @@ Le **rapprochement** compare ventes et recettes, règlements et encaissements, f
 
 **Séparation des responsabilités** (active par défaut) : on ne valide pas sa propre commande, son propre achat direct ni son propre inventaire ; on n'annule pas et on ne rembourse pas sa propre vente.
 L'administrateur peut passer outre avec une justification, conservée dans l'opération et dans le journal d'audit.
+
+### Équipements et dotations (migration 014)
+
+Une commande fournisseur peut servir trois **destinations**. La destination est portée par la fiche produit et figée dès le premier document.
+
+| Destination | Dépense du club | Stock | Usage |
+|---|---|---|---|
+| Vente au Store | « Achats de marchandises (Store) », service du Store | `store_moves` | Ventes, marge et résultat du Store |
+| Équipes et staff | « Équipements et matériel sportif » (modifiable dans les paramètres) | `store_moves`, hors valeur et résultat du Store | Dotations (`store_issues`) |
+| École de loisirs | « École – Matériel et équipements », service de l'école | `school_stock_moves` du module École, aucun second stock | Remise aux enfants dans le module École |
+
+- **Montants** (`orderTotals`) : prix et frais hors taxes si la commande porte un taux de TVA ; TVA = total HT × taux. Frais et TVA sont répartis au prorata de la valeur des articles et entrent dans leur coût (TTC). Un article offert a un prix et un coût nuls.
+- **Une dépense par destination** : `store_order_commitments` (engagement à facturer) et `store_invoice_parts` (part de chaque facture). Par défaut, une facture se répartit selon ce qui reste à facturer.
+- **Versement unique** : un virement réparti entre plusieurs dépenses crée plusieurs `expense_payments` de même `group_id`. La trésorerie et le rapprochement bancaire le voient comme une seule opération ; il s'annule en entier, depuis la commande.
+- **Échéancier** (`store_po_terms`, `scheduleOf`) : les versements soldent les échéances dans l'ordre ; une échéance est due à la commande, à la livraison complète ou à sa date.
+- **Délai par ligne** : le retard d'une commande se juge sur ses articles non reçus.
+- **Répartition des tailles** : possible jusqu'à la livraison, sans changer le nombre de pièces ni le montant de chaque modèle.
+- **Dotations** : sortie de stock au coût (`dotation`) ; retour `réutilisable` en stock, `hors d'usage` ou `perdu` seulement tracé. Aucun effet sur le résultat du Store. Droit `store.equip`.

@@ -2,7 +2,7 @@
 import PDFDocument from 'pdfkit';
 import { pdfFonts } from './fonts.js';
 import { createPdf, dfrPdf as dfr, drawLogo, GREEN, madPdf as mad, MUTED, type Brand } from './pdf.js';
-import { CONDITIONS, PO_STATUS } from './store-core.js';
+import { CONDITIONS, PO_STATUS, TERM_TRIGGERS } from './store-core.js';
 
 const amount = (c: number) => mad(c).replace(/ MAD$/, '');
 const hour = (t: any) => new Date(t).toLocaleTimeString('fr-FR', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit' });
@@ -125,13 +125,41 @@ export async function purchaseOrderPdf(o: any, supplier: any, brand: Brand, st: 
   pdf.section('Fournisseur');
   pdf.para([supplier.name, supplier.legal_name && supplier.legal_name !== supplier.name ? supplier.legal_name : null].filter(Boolean).join(' — '), { bold: true, size: 10 });
   for (const v of [supplier.contact_name && `Contact : ${supplier.contact_name}`, [supplier.phone, supplier.email].filter(Boolean).join(' · '), supplier.address, supplier.ice && `ICE : ${supplier.ice}`, supplier.terms && `Conditions : ${supplier.terms}`]) if (v) pdf.para(v);
-  pdf.section('Articles commandés');
-  pdf.table([{ h: 'Référence', w: 14 }, { h: 'Désignation', w: 44 }, { h: 'Quantité', w: 10, align: 'right' }, { h: 'Prix unitaire', w: 15, align: 'right' }, { h: 'Montant', w: 17, align: 'right' }],
-    o.lines.map((l: any) => [l.sku, l.label, String(l.qty), mad(l.unit_cost_cents), mad(l.goods_cents)]), { fs: 8.5, total: ['', 'Marchandises', String(o.units), '', mad(o.goods_cents)] });
-  if (o.shipping_cents) pdf.para(`Transport : ${mad(o.shipping_cents)}`); if (o.other_cents) pdf.para(`${o.other_label ?? 'Autres coûts'} : ${mad(o.other_cents)}`);
-  pdf.para(`Montant total de la commande : ${mad(o.total_cents)}`, { bold: true, size: 11 });
+  const ht = Number(o.vat_rate) > 0; const tag = ht ? ' HT' : ''; const groups = orderRows(o.lines); const many = o.parts.length > 1;
+  for (const p of o.parts) {
+    const rows = groups.filter((g) => g.destination === p.destination);
+    pdf.section(many || p.destination !== 'store' ? `Articles commandés : ${p.label}` : 'Articles commandés');
+    pdf.table([{ h: 'Référence', w: 11 }, { h: 'Désignation', w: 25 }, { h: 'Tailles', w: 22 }, { h: 'Délai', w: 13 }, { h: 'Qté', w: 6, align: 'right' }, { h: `Prix${tag}`, w: 10, align: 'right' }, { h: `Montant${tag}`, w: 13, align: 'right' }],
+      rows.map((g) => [g.sku, g.label, g.sizes, dfr(g.expected_date), String(g.qty), g.unit ? mad(g.unit) : 'Offert', mad(g.unit * g.qty)]), { fs: 8, total: ['', 'Total', '', '', String(rows.reduce((n, g) => n + g.qty, 0)), '', mad(p.goods)] });
+  }
+  if (o.shipping_cents) pdf.para(`Transport${tag} : ${mad(o.shipping_cents)}`); if (o.other_cents) pdf.para(`${o.other_label ?? 'Autres coûts'}${tag} : ${mad(o.other_cents)}`);
+  if (ht) pdf.para(`Total HT : ${mad(o.ht_cents)} · TVA ${String(Number(o.vat_rate)).replace('.', ',')} % : ${mad(o.vat_cents)}`);
+  pdf.para(`Montant total de la commande${ht ? ' TTC' : ''} : ${mad(o.total_cents)}`, { bold: true, size: 11 });
+  if (o.terms.length) { pdf.section('Échéancier de paiement'); pdf.table([{ h: 'Versement', w: 46 }, { h: 'Part', w: 14, align: 'right' }, { h: 'Date', w: 20 }, { h: `Montant${ht ? ' TTC' : ''}`, w: 20, align: 'right' }], o.terms.map((t: any) => [t.label, `${String(t.percent).replace('.', ',')} %`, t.due_date ? dfr(t.due_date) : TERM_TRIGGERS[t.due_on], mad(t.amount_cents)]), { fs: 8.5 }); }
   if (o.expected_date) pdf.para(`Livraison attendue le ${dfr(o.expected_date)}.`); if (o.notes) { pdf.section('Observations'); pdf.para(o.notes); }
   pdf.ensure(80); pdf.doc.moveDown(2); const y = pdf.doc.y;
   pdf.doc.font('R').fontSize(9).fillColor('#111').text(`Préparée par : ${o.created_by_name ?? '—'}`, pdf.X, y, { width: pdf.W() / 2 }); pdf.doc.text(`Validée par : ${o.validated_by_name ?? 'en attente de validation'}`, pdf.X + pdf.W() / 2, y, { width: pdf.W() / 2 });
   return pdf.finish();
+}
+
+/** Lignes d'une commande regroupées par modèle (produit, couleur, modèle, prix, délai), tailles côte à côte. */
+export function orderRows(lines: any[]) {
+  const map = new Map<string, any>();
+  for (const l of lines) {
+    const k = [l.product_id, l.color, l.model, l.unit_cost_cents, l.expected_date].join('|');
+    const g = map.get(k) ?? { sku: l.sku, label: [l.name, [l.color, l.model].filter(Boolean).join(' · ')].filter(Boolean).join(' – '), destination: l.destination, unit: l.unit_cost_cents, expected_date: l.expected_date, qty: 0, list: [] as any[] };
+    g.qty += l.qty; g.list.push(l); map.set(k, g);
+  }
+  return [...map.values()].map((g) => ({ ...g, sizes: g.list.filter((l: any) => l.size).sort((a: any, b: any) => a.size_sort - b.size_sort).map((l: any) => `${l.size} : ${l.qty}`).join(' · ') || '—' }));
+}
+/** Bon de remise d'équipements, à faire signer par le bénéficiaire. */
+export async function issuePdf(i: any, brand: Brand, st: StoreInfo, author: string, money: boolean) {
+  const pdf = createPdf({ brand, title: `Bon de remise ${i.number}`, subtitle: `${i.kind_label} · ${dfr(i.issue_date)}`, author, footer: `Bon de remise ${i.number}` });
+  pdf.section('Bénéficiaire'); pdf.para([i.beneficiary, i.team && i.team !== i.beneficiary ? i.team : null].filter(Boolean).join(' — '), { bold: true, size: 10 });
+  pdf.section('Équipements remis');
+  pdf.table([{ h: 'Référence', w: 18 }, { h: 'Désignation', w: money ? 48 : 62 }, { h: 'Quantité', w: 10, align: 'right' }, ...(money ? [{ h: 'Valeur', w: 14, align: 'right' as const }] : []), { h: 'Rendu', w: 10, align: 'right' }], i.lines.map((l: any) => [l.sku, l.label, String(l.qty), ...(money ? [mad(l.cost_cents)] : []), String(l.returned)]), { fs: 8.5 });
+  if (i.notes) pdf.para(i.notes);
+  pdf.para('Le bénéficiaire reconnaît avoir reçu ces équipements, propriété du club, et s’engage à en prendre soin et à signaler toute perte.');
+  pdf.ensure(90); pdf.doc.moveDown(2); const y = pdf.doc.y; pdf.doc.font('R').fontSize(9).fillColor('#111').text(`Remis par : ${i.created_by_name ?? '—'}`, pdf.X, y, { width: pdf.W() / 2 }); pdf.doc.text('Signature du bénéficiaire :', pdf.X + pdf.W() / 2, y, { width: pdf.W() / 2 });
+  void st; return pdf.finish();
 }

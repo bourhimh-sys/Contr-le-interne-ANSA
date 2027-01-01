@@ -6,8 +6,8 @@ import { round2 } from './kpi-core.js';
 export type Valuation = 'cmp' | 'fifo';
 export const VALUATION_LABELS: Record<Valuation, string> = { cmp: 'Coût moyen pondéré (CMP)', fifo: 'Premier entré, premier sorti (FIFO)' };
 
-export type MoveType = 'ouverture' | 'reception' | 'achat' | 'retour_client' | 'reintegration' | 'inventaire_plus'
-  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur';
+export type MoveType = 'ouverture' | 'reception' | 'achat' | 'retour_client' | 'reintegration' | 'inventaire_plus' | 'retour_dotation'
+  | 'vente' | 'defectueux' | 'perte' | 'echantillon' | 'don' | 'inventaire_moins' | 'retour_fournisseur' | 'dotation';
 export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' | 'sortie'; manual?: boolean }[] = [
   { value: 'reception', label: 'Réception d’une commande fournisseur', direction: 'entree' },
   { value: 'achat', label: 'Achat de marchandises', direction: 'entree' },
@@ -15,7 +15,9 @@ export const MOVE_TYPES: { value: MoveType; label: string; direction: 'entree' |
   { value: 'reintegration', label: 'Réintégration de produits', direction: 'entree', manual: true },
   { value: 'inventaire_plus', label: 'Correction d’inventaire validée (excédent)', direction: 'entree' },
   { value: 'ouverture', label: 'Stock d’ouverture (mise en service)', direction: 'entree' },
+  { value: 'retour_dotation', label: 'Équipement restitué', direction: 'entree' },
   { value: 'vente', label: 'Vente', direction: 'sortie' },
+  { value: 'dotation', label: 'Dotation (joueur, staff, équipe)', direction: 'sortie' },
   { value: 'defectueux', label: 'Produit défectueux', direction: 'sortie', manual: true },
   { value: 'perte', label: 'Perte ou détérioration', direction: 'sortie', manual: true },
   { value: 'echantillon', label: 'Échantillon promotionnel', direction: 'sortie', manual: true },
@@ -56,6 +58,42 @@ export function allocate(total: number, weights: number[]): number[] {
 /** Part d'un total revenant à `n` unités sur `whole`, après les `done` premières : des reprises successives retombent exactement sur le total. */
 export function partOf(total: number, done: number, n: number, whole: number) {
   return div(total * (done + n), whole) - div(total * done, whole);
+}
+
+// ------------------------------------------------------------ Destination des articles et montant d'une commande
+export type Destination = 'store' | 'equipe' | 'ecole';
+export const DESTINATIONS: Record<Destination, string> = { store: 'Vente au Store', equipe: 'Équipes et staff', ecole: 'École de loisirs' };
+export const DEST_KEYS: Destination[] = ['store', 'equipe', 'ecole'];
+export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'Staff', equipe: 'Équipe' };
+export const ISSUE_CONDITIONS: Record<string, string> = { reutilisable: 'Réutilisable (revient en stock)', hors_usage: 'Hors d’usage', perdu: 'Perdu' };
+export const TERM_TRIGGERS: Record<string, string> = { commande: 'À la commande', livraison: 'À la livraison', date: 'À une date fixe' };
+export const VAT_RATES = [0, 7, 10, 14, 20];
+
+export interface PartLine { destination: Destination; qty: number; unit_cost_cents: number }
+export interface OrderTotals { goods: number; fees: number; ht: number; vat: number; ttc: number; parts: { destination: Destination; goods: number; ht: number; ttc: number }[] }
+/**
+ * Montant d'une commande et part de chaque destination. Les prix des lignes et les frais sont hors taxes dès qu'un taux de TVA est indiqué.
+ * Frais et TVA sont répartis au prorata de la valeur des articles ; un article offert (prix nul) ne porte aucun coût.
+ */
+export function orderTotals(lines: PartLine[], vatRate: number, fees: number): OrderTotals {
+  const by = DEST_KEYS.map((destination) => { const l = lines.filter((x) => x.destination === destination); return { destination, n: l.reduce((a, x) => a + x.qty, 0), goods: l.reduce((a, x) => a + x.qty * x.unit_cost_cents, 0) }; }).filter((p) => p.n > 0);
+  const goods = by.reduce((a, p) => a + p.goods, 0); const share = allocate(fees, by.map((p) => (goods > 0 ? p.goods : p.n)));
+  const ht = by.map((p, i) => p.goods + share[i]); const vat = Math.round(((goods + fees) * vatRate) / 100); const tax = allocate(vat, ht);
+  return { goods, fees, ht: goods + fees, vat, ttc: goods + fees + vat, parts: by.map((p, i) => ({ destination: p.destination, goods: p.goods, ht: ht[i], ttc: ht[i] + tax[i] })) };
+}
+
+export interface Term { label: string; percent: number; due_on: 'commande' | 'livraison' | 'date'; due_date?: string | null }
+export type TermState = 'paye' | 'partiel' | 'du' | 'a_venir';
+/** Échéancier : les versements soldent les échéances dans l'ordre ; une échéance est due quand son événement (commande, livraison, date) est arrivé. */
+export function scheduleOf(terms: Term[], total: number, paid: number, at: { ordered: string | null; delivered: string | null; expected: string | null; today: string }) {
+  let left = paid; let pct = 0; let before = 0;
+  return terms.map((t) => {
+    pct += Number(t.percent); const upTo = Math.round((total * Math.min(100, pct)) / 100); const amount = upTo - before; before = upTo;
+    const got = Math.min(left, amount); left -= got;
+    const date = t.due_on === 'date' ? t.due_date ?? null : t.due_on === 'commande' ? at.ordered : at.delivered;
+    const due = !!date && date <= at.today;
+    return { label: t.label, percent: Number(t.percent), due_on: t.due_on, due_date: date, expected_date: date ?? (t.due_on === 'livraison' ? at.expected : null), amount_cents: amount, paid_cents: got, rest_cents: amount - got, due, state: (got >= amount ? 'paye' : due ? (got > 0 ? 'partiel' : 'du') : 'a_venir') as TermState };
+  });
 }
 
 // ------------------------------------------------------------ Valorisation du stock

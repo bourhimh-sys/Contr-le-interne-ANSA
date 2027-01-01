@@ -40,7 +40,7 @@ export function Badge({ status, children, tone }: { status?: string; children?: 
   return <span className={cx('inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', toneCls[t])}>{children ?? label(status)}</span>;
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean | 'xl' }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -52,7 +52,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-900/40 p-3 sm:p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={cx('w-full rounded-lg bg-white shadow-xl', wide ? 'max-w-4xl' : 'max-w-xl')}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={cx('w-full rounded-lg bg-white shadow-xl', wide === 'xl' ? 'max-w-6xl' : wide ? 'max-w-4xl' : 'max-w-xl')}>
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3.5">
           <h3 className="text-base font-semibold">{title}</h3>
           <button onClick={onClose} className="rounded p-1 text-ink-500 hover:bg-stone-100" aria-label="Fermer">✕</button>

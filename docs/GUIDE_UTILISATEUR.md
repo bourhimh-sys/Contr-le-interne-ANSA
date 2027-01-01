@@ -313,12 +313,31 @@ Une commande **confirmée** réserve le stock sans le sortir. **Remettre au clie
 
 ### Acheter
 
-1. **Achats et fournisseurs > Nouvelle commande**, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
+1. **Achats et fournisseurs > Nouvelle commande** : ajoutez les modèles, saisissez les quantités sous chaque taille, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
 2. Une autre personne habilitée (président, directeur, responsable du Store) **valide**. Une fois la commande passée au fournisseur, la dépense est engagée dans les finances.
 3. Le magasinier **réceptionne** : quantités acceptées et refusées, en une ou plusieurs fois. Le stock n'augmente qu'à la **validation** de la réception.
 4. Enregistrez la facture ; le responsable financier enregistre les paiements.
 
 Pour un achat immédiat sans commande, utilisez **Achat direct**.
+
+Une même commande peut mêler des articles à vendre, des équipements pour les équipes et des articles pour l'école. Pour saisir le bon d'un équipementier :
+
+- **Produits** : créez-les une fois dans le catalogue, avec leur **destination**. Les tailles 3XL et 6 à 18 ans s'ajoutent en un clic dans **Paramètres du Store**.
+- **Prix et TVA** : choisissez « Prix hors taxes, TVA 20 % » pour saisir les prix du bon. Le total TTC est calculé.
+- **Délai** : indiquez-le sur la ligne s'il diffère de celui de la commande.
+- **Offert** : cochez la case pour les articles gratuits. Ils entrent en stock sans coût.
+- **Échéancier** : « 50 % à la commande, 50 % à la livraison » se choisit en un clic. Le tableau de bord signale les versements à faire.
+- **Tailles à préciser** : commandez le total dans une taille, puis utilisez **Répartir les tailles** sur la commande. Le montant ne change pas.
+- **Enregistrer un versement** : un seul paiement, réparti automatiquement entre les dépenses du Store, des équipes et de l'école.
+
+### Équipements et dotations
+
+- **Remettre des équipements** : à un joueur, un membre du staff ou une équipe. Le bon de remise PDF se fait signer.
+- **Équiper une équipe** : choisissez les articles, puis la taille de chaque joueur. La taille déjà portée est proposée.
+- **Qui a quoi** : ce que chacun détient. Un joueur parti avec des équipements est signalé.
+- **Restitution ou perte** : un article réutilisable revient en stock. Un article hors d'usage ou perdu reste inscrit au nom du joueur.
+
+Les équipements ne comptent ni dans les ventes ni dans la marge du Store. Ceux de l'école arrivent dans **École de loisirs > Équipements** et se remettent aux enfants depuis ce module.
 
 ### Retours, échanges, avoirs
 

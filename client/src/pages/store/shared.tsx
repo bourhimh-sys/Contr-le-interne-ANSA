@@ -6,7 +6,7 @@ import { Badge, Button, Field, InfoTip, Select, cx, inputCls, useConfirm } from 
 import { centsToInput, dfr, mad, parseMad, Tone } from '../../lib/format';
 
 export interface StoreMeta {
-  initialized: boolean; settings: any; accounts: any[]; labels: any; categories: any[]; sizes: any[]; payment_methods: any[]; suppliers: { id: number; name: string; status: string }[]; sellers: { id: number; name: string }[]; today: string;
+  initialized: boolean; settings: any; accounts: any[]; labels: any; categories: any[]; sizes: any[]; payment_methods: any[]; suppliers: { id: number; name: string; status: string }[]; sellers: { id: number; name: string }[]; today: string; school_ready: boolean; expense_categories?: any[]; departments?: any[];
 }
 export const StoreCtx = createContext<{ meta: StoreMeta; reload: () => void }>(null as any);
 export const useStore = () => useContext(StoreCtx);
@@ -30,6 +30,9 @@ const TONE: Record<string, Record<string, Tone>> = {
 export function State({ kind, value, children }: { kind: string; value: string; children?: ReactNode }) {
   const { meta } = useStore(); return <Badge tone={TONE[kind]?.[value] ?? 'neutral'}>{children ?? meta.labels[kind]?.[value] ?? value}</Badge>;
 }
+/** À qui l'article est destiné : vente au Store, équipes et staff, ou école de loisirs. */
+export function Destination({ value }: { value: string }) { const { meta } = useStore(); return <Badge tone={value === 'store' ? 'good' : value === 'equipe' ? 'info' : 'warn'}>{meta.labels.destinations[value] ?? value}</Badge>; }
+export const destOptions = (meta: StoreMeta) => Object.entries(meta.labels.destinations).map(([value, l]) => ({ value, label: l as string }));
 export const Muted = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cx('text-xs text-ink-500', className)}>{children}</span>;
 export const Notice = ({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warn' | 'bad' | 'good' }) => (
   <div role={tone === 'bad' ? 'alert' : undefined} className={cx('rounded-md border px-3 py-2 text-sm', { info: 'border-sky-200 bg-sky-50 text-sky-900', warn: 'border-amber-200 bg-amber-50 text-amber-900', bad: 'border-red-200 bg-red-50 text-red-900', good: 'border-emerald-200 bg-emerald-50 text-emerald-900' }[tone])}>{children}</div>

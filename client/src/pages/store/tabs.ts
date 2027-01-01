@@ -6,6 +6,7 @@ export const STORE_TABS: { key: string; label: string; title: string; any: strin
   { key: 'stock', label: 'Gestion du stock', title: 'Gestion du stock', any: ['store.stock', 'store.manage', 'store.purchase', 'store.finance.read', 'store.validate'], icon: ic.box },
   { key: 'mouvements', label: 'Entrées et sorties', title: 'Entrées et sorties de stock', any: ['store.stock', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M7 4v14m-3-3l3 3 3-3M17 20V6m-3 3l3-3 3 3' },
   { key: 'achats', label: 'Achats et fournisseurs', title: 'Achats et fournisseurs', any: ['store.purchase', 'store.finance.read', 'store.validate', 'store.pay', 'store.stock'], icon: 'M3 6h11v10H3V6zm11 4h4l3 3v3h-7v-6zM7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z' },
+  { key: 'equipements', label: 'Équipements et dotations', title: 'Équipements et dotations', any: ['store.equip', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M8 4l4 3 4-3 4 4-3 3v9H7v-9L4 8l4-4zm4 7v5m-2.5-2.5h5' },
   { key: 'ventes', label: 'Ventes', title: 'Gestion des ventes', any: ['store.sell', 'store.manage', 'store.finance.read', 'store.validate'], icon: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3zm3 5h6m-6 4h6' },
   { key: 'commandes', label: 'Commandes clients', title: 'Commandes des clients', any: ['store.sell', 'store.manage', 'store.stock', 'store.finance.read'], icon: 'M8 4h8v3H8V4zM6 6H5v14h14V6h-1M9 12l2 2 4-4' },
   { key: 'clients', label: 'Clients', title: 'Clients du Store', any: ['store.manage'], icon: 'M12 11a4 4 0 100-8 4 4 0 000 8zM5 21c0-4 3-7 7-7s7 3 7 7' },

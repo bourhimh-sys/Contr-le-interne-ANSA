@@ -25,6 +25,7 @@ export const TABLE_NAMES: Record<string, [string, string]> = {
   store_purchase_orders: ['commande fournisseur du Store', 'commandes fournisseurs du Store'], store_receptions: ['réception du Store', 'réceptions du Store'], store_purchase_invoices: ['facture d’achat du Store', 'factures d’achat du Store'],
   store_customers: ['client du Store', 'clients du Store'], store_sales: ['vente du Store', 'ventes du Store'], store_sale_payments: ['règlement du Store', 'règlements du Store'], store_orders: ['commande client du Store', 'commandes clients du Store'],
   store_returns: ['retour du Store', 'retours du Store'], store_credit_notes: ['avoir du Store', 'avoirs du Store'], store_refunds: ['remboursement du Store', 'remboursements du Store'], store_inventories: ['inventaire du Store', 'inventaires du Store'],
+  store_issues: ['remise d’équipement', 'remises d’équipement'], store_issue_lines: ['équipement remis', 'équipements remis'], store_invoice_parts: ['part de facture du Store', 'parts de factures du Store'], store_order_commitments: ['engagement de commande', 'engagements de commandes'],
   school_children: ['enfant de l’école', 'enfants de l’école'], school_enrollments: ['inscription', 'inscriptions'], school_documents: ['pièce du dossier', 'pièces du dossier'],
   school_charges: ['échéance', 'échéances'], school_families: ['famille', 'familles'], school_payments: ['paiement de l’école', 'paiements de l’école'],
   school_payment_allocations: ['affectation de paiement', 'affectations de paiements'], school_items: ['article d’équipement', 'articles d’équipement'],
@@ -207,6 +208,7 @@ async function loadRoot(c: Db, req: Request, key: string, id: number) {
   if ((e.table === 'revenues' || e.table === 'expenses') && row.data_origin === 'store') throw new HttpError(409, 'Opération gérée par le Store officiel : annulez-la depuis ce module (ventes, retours ou achats).');
   if (e.table === 'revenue_receipts' && (await c.query(`SELECT 1 FROM revenues WHERE id=$1 AND data_origin='store'`, [row.revenue_id])).rows.length) throw new HttpError(409, 'Règlement géré par le Store officiel : corrigez-le depuis la vente ou le retour correspondant.');
   if (e.table === 'revenue_receipts' && (await c.query('SELECT 1 FROM school_payment_allocations WHERE revenue_receipt_id=$1', [row.id])).rows.length) throw new HttpError(409, 'Encaissement d’un reçu de l’école de loisirs : annulez le reçu depuis le module École.');
+  if (e.table === 'expense_payments' && row.group_id) throw new HttpError(409, 'Ce paiement fait partie d’un versement réparti entre plusieurs dépenses : annulez-le depuis la commande fournisseur (Store > Achats et fournisseurs).');
   await assertRowScope(req, e.table, row, c);
   return { e, row };
 }

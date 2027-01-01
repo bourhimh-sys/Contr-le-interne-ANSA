@@ -6,9 +6,10 @@
 //   Marge brute = CA net − coût · Taux de marge = marge ÷ coût · Taux de marque = marge ÷ CA net
 //   Résultat commercial = marge brute − pertes − dons et échantillons ± écarts d'inventaire ± écarts de prix sur achats
 //   Résultat net du Store = résultat commercial − autres charges du département Store (dépenses du club)
-import { q, one } from '../db/index.js';
+import { pool, q, one } from '../db/index.js';
+import { ordersToPay } from './store-views.js';
 import { addDays, monthEnd, monthStart, round2, todayCasablanca } from './kpi-core.js';
-import { levelFill, margins, nearLimit, stockState, suggestedQty, type StockState } from './store-core.js';
+import { levelFill, margins, nearLimit, stockState, suggestedQty, type Destination, type StockState } from './store-core.js';
 import { VLABEL, withLabel } from './store.js';
 
 export interface Filter { clubId: number; from?: string | null; to?: string | null; productId?: number | null; categoryId?: number | null; sellerId?: number | null; supplierId?: number | null }
@@ -44,7 +45,8 @@ const LOSSES = `SELECT m.move_date d, m.product_id, m.type kind, -m.qty qty, -m.
   UNION ALL SELECT l.decided_on, l.product_id, 'retour_non_revendable', l.qty, l.cogs_cents FROM store_return_lines l JOIN store_returns t ON t.id=l.return_id WHERE t.club_id=$1 AND l.final_state IN ('defectueux','endommage')`;
 
 function where(f: Filter, p: any[], date: string, opts: { seller?: string } = {}) {
-  let w = '';
+  // le résultat, les achats et la valeur du stock « du Store » ne portent que sur les articles à vendre
+  let w = ` AND p.destination='store'`;
   const add = (sql: (n: number) => string, v: any) => { p.push(v); w += ` AND ${sql(p.length)}`; };
   if (f.from) add((n) => `${date}>=$${n}`, f.from);
   if (f.to) add((n) => `${date}<=$${n}`, f.to);
@@ -105,15 +107,15 @@ export async function movesByType(f: Filter) {
 export async function purchaseVariances(clubId: number, from?: string | null, to?: string | null) {
   const rows = await q<any>(`SELECT o.id, o.number, t.name supplier, i.s invoiced, COALESCE(r.s,0)::bigint received, i.s-COALESCE(r.s,0) gap, GREATEST(i.d, COALESCE(r.d,i.d)) d
     FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id
-    JOIN LATERAL (SELECT SUM(amount_cents)::bigint s, MAX(invoice_date) d FROM store_purchase_invoices WHERE order_id=o.id AND cancelled_at IS NULL) i ON i.s IS NOT NULL
-    LEFT JOIN LATERAL (SELECT SUM(l.cost_cents)::bigint s, MAX(x.reception_date) d FROM store_receptions x JOIN store_reception_lines l ON l.reception_id=x.id WHERE x.order_id=o.id AND x.status='validee') r ON TRUE
-    WHERE o.club_id=$1 AND o.status='receptionnee' AND o.expense_id IS NULL ORDER BY o.id`, [clubId]);
+    JOIN LATERAL (SELECT SUM(k.amount_cents)::bigint s, MAX(f.invoice_date) d FROM store_invoice_parts k JOIN store_purchase_invoices f ON f.id=k.invoice_id WHERE f.order_id=o.id AND f.cancelled_at IS NULL AND k.destination='store') i ON i.s IS NOT NULL
+    LEFT JOIN LATERAL (SELECT SUM(l.cost_cents)::bigint s, MAX(x.reception_date) d FROM store_receptions x JOIN store_reception_lines l ON l.reception_id=x.id JOIN store_variants v ON v.id=l.variant_id JOIN store_products p ON p.id=v.product_id AND p.destination='store' WHERE x.order_id=o.id AND x.status='validee') r ON TRUE
+    WHERE o.club_id=$1 AND o.status='receptionnee' AND NOT EXISTS (SELECT 1 FROM store_order_commitments k WHERE k.order_id=o.id AND k.destination='store') ORDER BY o.id`, [clubId]);
   return rows.filter((r) => Number(r.gap) !== 0 && (!from || r.d >= from) && (!to || r.d <= to)).map((r) => ({ ...r, gap: Number(r.gap) }));
 }
 export async function purchasesSum(f: Filter) {
   const p: any[] = [f.clubId]; const w = where({ ...f, sellerId: null }, p, 'm.move_date');
   const m = (await one<any>(`SELECT COALESCE(SUM(m.value_cents+m.adjust_cents) FILTER (WHERE m.type IN ('reception','achat')),0)::bigint received, COALESCE(SUM(m.value_cents) FILTER (WHERE m.type='retour_fournisseur'),0)::bigint returned FROM store_moves m JOIN store_products p ON p.id=m.product_id WHERE m.club_id=$1${w}`, p))!;
-  const i = isFiltered(f) ? null : (await one<any>(`SELECT COALESCE(SUM(amount_cents),0)::bigint s FROM store_purchase_invoices WHERE club_id=$1 AND cancelled_at IS NULL AND ($2::date IS NULL OR invoice_date>=$2) AND ($3::date IS NULL OR invoice_date<=$3)`, [f.clubId, f.from ?? null, f.to ?? null]))!.s as number;
+  const i = isFiltered(f) ? null : (await one<any>(`SELECT COALESCE(SUM(k.amount_cents),0)::bigint s FROM store_invoice_parts k JOIN store_purchase_invoices f ON f.id=k.invoice_id WHERE f.club_id=$1 AND k.destination='store' AND f.cancelled_at IS NULL AND ($2::date IS NULL OR f.invoice_date>=$2) AND ($3::date IS NULL OR f.invoice_date<=$3)`, [f.clubId, f.from ?? null, f.to ?? null]))!.s as number;
   return { received_cents: m.received + m.returned, invoiced_cents: i };
 }
 
@@ -151,17 +153,19 @@ export async function stockBridge(f: Filter & { from: string; to: string }) {
 
 // ------------------------------------------------------------ État du stock par variante et par produit
 export interface StockVariant {
-  variant_id: number; product_id: number; sku: string; name: string; category_id: number; category: string; subcategory: string | null; supplier_id: number | null; supplier: string | null; size_id: number | null; size: string | null; color: string; model: string; variant_label: string; label: string;
+  variant_id: number; product_id: number; destination: Destination; sku: string; name: string; category_id: number; category: string; subcategory: string | null; supplier_id: number | null; supplier: string | null; size_id: number | null; size: string | null; color: string; model: string; variant_label: string; label: string;
   barcode: string | null; product_barcode: string | null; active: boolean; sellable: boolean; qty: number; value_cents: number; unit_cost_cents: number | null; price_cents: number; min_stock: number | null; max_stock: number | null; product_min: number | null; product_max: number | null;
   reserved: number; available: number; on_order: number; quarantine: number; used: boolean; last_move_at: string | null; state: StockState; photo_id: number | null; purchase_price_cents: number | null; last_cost_cents: number | null;
 }
+/** Articles à vendre (`store`), équipements des équipes (`equipe`), les deux (`stock`) ou tout le catalogue, école comprise (`tous`). */
+export type StockScope = 'store' | 'equipe' | 'stock' | 'tous';
 const ACTIVE_PO = `('brouillon','en_attente','validee','commandee','partielle')`;
-export async function stockVariants(clubId: number, near: number, opts: { productId?: number; categoryId?: number | null; all?: boolean } = {}): Promise<StockVariant[]> {
-  const p: any[] = [clubId]; let w = '';
+export async function stockVariants(clubId: number, near: number, opts: { productId?: number; categoryId?: number | null; all?: boolean; scope?: StockScope } = {}): Promise<StockVariant[]> {
+  const scope = opts.scope ?? 'store'; const p: any[] = [clubId]; let w = scope === 'tous' ? '' : scope === 'stock' ? ` AND p.destination<>'ecole'` : ` AND p.destination='${scope === 'equipe' ? 'equipe' : 'store'}'`;
   if (opts.productId) { p.push(opts.productId); w += ` AND v.product_id=$${p.length}`; }
   if (opts.categoryId) { p.push(opts.categoryId); w += ` AND (p.category_id=$${p.length} OR p.subcategory_id=$${p.length})`; }
   if (!opts.all) w += ' AND ((p.deleted_at IS NULL AND p.archived_at IS NULL) OR v.stock_qty<>0)';
-  const rows = await q<any>(`SELECT v.id variant_id, v.product_id, p.sku, p.name, p.category_id, k.name category, sk.name subcategory, p.supplier_id, t.name supplier, v.size_id, z.label size, v.color, v.model, ${VLABEL} variant_label, v.barcode, p.barcode product_barcode, v.active,
+  const rows = await q<any>(`SELECT v.id variant_id, v.product_id, p.destination, p.sku, p.name, p.category_id, k.name category, sk.name subcategory, p.supplier_id, t.name supplier, v.size_id, z.label size, z.sort size_sort, v.color, v.model, ${VLABEL} variant_label, v.barcode, p.barcode product_barcode, v.active,
       (v.active AND p.status='actif' AND p.archived_at IS NULL AND p.deleted_at IS NULL) sellable, v.stock_qty qty, v.stock_value_cents value_cents, v.last_cost_cents, p.purchase_price_cents, COALESCE(v.sale_price_cents,p.sale_price_cents) price_cents,
       v.min_stock, v.max_stock, p.min_stock product_min, p.max_stock product_max, p.photo_id, COALESCE(rs.n,0)::int reserved, COALESCE(po.n,0)::int + COALESCE(dp.n,0)::int on_order, COALESCE(rt.n,0)::int quarantine, mv.at last_move_at, mv.at IS NOT NULL used
     FROM store_variants v JOIN store_products p ON p.id=v.product_id JOIN store_categories k ON k.id=p.category_id LEFT JOIN store_categories sk ON sk.id=p.subcategory_id LEFT JOIN store_sizes z ON z.id=v.size_id
@@ -176,20 +180,20 @@ export async function stockVariants(clubId: number, near: number, opts: { produc
     WHERE v.club_id=$1${w} ORDER BY k.sort, k.name, p.name, v.product_id, z.sort NULLS FIRST, z.label, v.color, v.model, v.id`, p);
   return rows.map((r) => ({ ...r, label: withLabel(r.name, r.variant_label), available: Math.max(0, r.qty - r.reserved), unit_cost_cents: r.qty !== 0 ? Math.round(r.value_cents / r.qty) : r.last_cost_cents ?? r.purchase_price_cents ?? null, state: stockState(r.qty, r.min_stock, near) }));
 }
-export interface StockProduct { product_id: number; sku: string; name: string; category: string; supplier_id: number | null; supplier: string | null; qty: number; available: number; reserved: number; on_order: number; value_cents: number; min_stock: number | null; max_stock: number | null; state: StockState; used: boolean; sellable: boolean; variants: StockVariant[] }
+export interface StockProduct { product_id: number; destination: Destination; sku: string; name: string; category: string; supplier_id: number | null; supplier: string | null; qty: number; available: number; reserved: number; on_order: number; value_cents: number; min_stock: number | null; max_stock: number | null; state: StockState; used: boolean; sellable: boolean; variants: StockVariant[] }
 /** Regroupement par produit : les seuils d'un produit portent sur l'ensemble de ses variantes. */
 export function byProduct(rows: StockVariant[], near: number): StockProduct[] {
   const map = new Map<number, StockVariant[]>(); for (const r of rows) map.set(r.product_id, [...(map.get(r.product_id) ?? []), r]);
   const sum = (l: StockVariant[], k: 'qty' | 'available' | 'reserved' | 'on_order' | 'value_cents') => l.reduce((a, v) => a + v[k], 0);
   return [...map.values()].map((l) => {
     const v = l[0]; const qty = sum(l, 'qty'); const neg = l.some((y) => y.qty < 0);
-    return { product_id: v.product_id, sku: v.sku, name: v.name, category: v.category, supplier_id: v.supplier_id, supplier: v.supplier, qty, available: sum(l, 'available'), reserved: sum(l, 'reserved'), on_order: sum(l, 'on_order'), value_cents: sum(l, 'value_cents'),
+    return { product_id: v.product_id, destination: v.destination, sku: v.sku, name: v.name, category: v.category, supplier_id: v.supplier_id, supplier: v.supplier, qty, available: sum(l, 'available'), reserved: sum(l, 'reserved'), on_order: sum(l, 'on_order'), value_cents: sum(l, 'value_cents'),
       min_stock: v.product_min, max_stock: v.product_max, state: neg ? 'negatif' : stockState(qty, v.product_min, near), used: l.some((y) => y.used), sellable: l.some((y) => y.sellable), variants: l };
   });
 }
 
 // ------------------------------------------------------------ Réapprovisionnement
-export interface ReplenishRow { variant_id: number; product_id: number; sku: string; name: string; variant_label: string; label: string; supplier_id: number | null; supplier: string | null; qty: number; reserved: number; on_order: number; threshold: string; state: StockState; suggested: number; unit_cost_cents: number | null; never: boolean }
+export interface ReplenishRow { variant_id: number; product_id: number; destination: Destination; sku: string; name: string; variant_label: string; label: string; supplier_id: number | null; supplier: string | null; qty: number; reserved: number; on_order: number; threshold: string; state: StockState; suggested: number; unit_cost_cents: number | null; never: boolean }
 /**
  * Produits à réapprovisionner : variante épuisée, au seuil ou proche du seuil (seuil propre à la variante, sinon seuil du produit).
  * Quantité conseillée : jusqu'au stock maximum (à défaut deux fois le minimum), moins ce qui est déjà commandé, répartie vers les tailles les plus basses.
@@ -215,11 +219,19 @@ export function replenishment(products: StockProduct[], near: number): Replenish
     list.forEach((v, i) => {
       if (v.state === 'ok' && !add[i]) return;
       const state = v.state !== 'ok' ? v.state : p.state;
-      out.push({ variant_id: v.variant_id, product_id: p.product_id, sku: p.sku, name: p.name, variant_label: v.variant_label, label: v.label, supplier_id: p.supplier_id, supplier: p.supplier, qty: v.qty, reserved: v.reserved, on_order: v.on_order,
+      out.push({ variant_id: v.variant_id, product_id: p.product_id, destination: p.destination, sku: p.sku, name: p.name, variant_label: v.variant_label, label: v.label, supplier_id: p.supplier_id, supplier: p.supplier, qty: v.qty, reserved: v.reserved, on_order: v.on_order,
         threshold: v.min_stock != null ? `${v.min_stock} (variante)` : p.min_stock != null ? `${p.min_stock} (produit : ${p.qty} en stock)` : '—', state, suggested: add[i], unit_cost_cents: v.purchase_price_cents ?? v.unit_cost_cents, never: !v.used });
     });
   }
   return out;
+}
+
+/** Commandes dont au moins un article non reçu a dépassé son délai (délai de la ligne, sinon de la commande ; à défaut `days` jours après l'envoi). */
+export async function lateOrders(clubId: number, today: string, days = 30) {
+  return q<{ id: number; number: string; status: string; supplier: string; ordered_on: string; expected: string | null; units: number }>(`SELECT o.id, o.number, o.status, t.name supplier, o.ordered_on, MIN(COALESCE(l.expected_date, o.expected_date)) expected, SUM(l.qty-COALESCE(a.n,0))::int units
+    FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id JOIN store_purchase_order_lines l ON l.order_id=o.id
+    LEFT JOIN LATERAL (SELECT SUM(y.qty_received-y.qty_refused) n FROM store_reception_lines y JOIN store_receptions r ON r.id=y.reception_id WHERE y.order_line_id=l.id AND r.status='validee') a ON TRUE
+    WHERE o.club_id=$1 AND o.status IN ('commandee','partielle') AND l.qty > COALESCE(a.n,0) AND COALESCE(l.expected_date, o.expected_date, o.ordered_on + $3::int) < $2::date GROUP BY o.id, t.name ORDER BY o.id`, [clubId, today, days]);
 }
 
 // ------------------------------------------------------------ Tableau de bord
@@ -227,7 +239,7 @@ export async function dashboard(f: Filter & { from: string; to: string }, near: 
   const today = todayCasablanca(); const clubId = f.clubId;
   const variants = await stockVariants(clubId, near, { productId: f.productId ?? undefined, categoryId: f.categoryId }); const products = byProduct(variants, near); const live = products.filter((p) => p.sellable);
   const pending = (await one<any>(`SELECT COUNT(*) FILTER (WHERE status='en_attente')::int to_validate, COUNT(*) FILTER (WHERE status='validee')::int to_place, COUNT(*) FILTER (WHERE status IN ('commandee','partielle'))::int awaiting,
-      COUNT(*) FILTER (WHERE status IN ('commandee','partielle') AND expected_date < $2)::int late FROM store_purchase_orders WHERE club_id=$1`, [clubId, today]))!;
+      COUNT(*) FILTER (WHERE id = ANY($2::int[]))::int late FROM store_purchase_orders WHERE club_id=$1`, [clubId, (await lateOrders(clubId, today)).filter((o) => o.expected).map((o) => o.id)]))!;
   const todo = (await one<any>(`SELECT (SELECT COUNT(*) FROM store_receptions WHERE club_id=$1 AND status='en_controle')::int receptions, (SELECT COUNT(*) FROM store_orders WHERE club_id=$1 AND status='en_attente')::int orders_new,
       (SELECT COUNT(*) FROM store_orders WHERE club_id=$1 AND status IN ('confirmee','prete'))::int orders_ready, (SELECT COUNT(*) FROM store_return_lines l JOIN store_returns t ON t.id=l.return_id WHERE t.club_id=$1 AND l.final_state IS NULL)::int returns_to_check,
       (SELECT COUNT(*) FROM store_inventories WHERE club_id=$1 AND status='a_valider')::int inventories`, [clubId]))!;
@@ -240,6 +252,7 @@ export async function dashboard(f: Filter & { from: string; to: string }, near: 
   };
   const base = { period: { from: f.from, to: f.to }, stock, purchase_orders: pending, todo, low: replenishment(products, near).sort((a, b) => a.qty - b.qty).slice(0, 8) };
   const cur = (await figures(f))[0]; const count = await salesCount(f); const ranking = await productRanking(f, products);
+  const to_pay = money ? await ordersToPay(pool, clubId) : 0; Object.assign(todo, { to_pay });
   // sans droit sur les finances du Store : quantités seulement
   if (!money) return { ...base, sales: { count: count.count, units: cur.units }, top: ranking.top.map(({ sku, name, units }) => ({ sku, name, units })), flop: ranking.flop.map(({ sku, name, units }) => ({ sku, name, units })) };
   const prev = previousPeriod(f); const pf = (await figures({ ...f, ...prev }))[0]; const pc = await salesCount({ ...f, ...prev });
@@ -282,7 +295,7 @@ export async function supplierStats(clubId: number, from?: string | null, to?: s
       (SELECT COALESCE(SUM(l.qty_received-l.qty_refused),0) FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id WHERE r.supplier_id=s.id AND r.status='validee' AND ($2::date IS NULL OR r.reception_date>=$2) AND ($3::date IS NULL OR r.reception_date<=$3))::int units,
       (SELECT COALESCE(SUM(l.qty_refused),0) FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id WHERE r.supplier_id=s.id AND r.status='validee' AND ($2::date IS NULL OR r.reception_date>=$2) AND ($3::date IS NULL OR r.reception_date<=$3))::int refused,
       (SELECT COALESCE(SUM(f.amount_cents),0) FROM store_purchase_invoices f WHERE f.supplier_id=s.id AND f.cancelled_at IS NULL AND ($2::date IS NULL OR f.invoice_date>=$2) AND ($3::date IS NULL OR f.invoice_date<=$3))::bigint invoiced_cents,
-      (SELECT COALESCE(SUM(f.amount_cents - COALESCE((SELECT SUM(amount_cents) FROM expense_payments p WHERE p.expense_id=f.expense_id),0)),0) FROM store_purchase_invoices f WHERE f.supplier_id=s.id AND f.cancelled_at IS NULL)::bigint due_cents,
+      (SELECT COALESCE(SUM(f.amount_cents - COALESCE((SELECT SUM(p.amount_cents) FROM store_invoice_parts k JOIN expense_payments p ON p.expense_id=k.expense_id WHERE k.invoice_id=f.id),0)),0) FROM store_purchase_invoices f WHERE f.supplier_id=s.id AND f.cancelled_at IS NULL)::bigint due_cents,
       (SELECT MAX(d) FROM (SELECT o.ordered_on d FROM store_purchase_orders o WHERE o.supplier_id=s.id AND o.status<>'annulee' UNION ALL SELECT r.reception_date FROM store_receptions r WHERE r.supplier_id=s.id AND r.status='validee') z) last_date,
       (SELECT AVG(x.days) FROM (SELECT MIN(r.reception_date)-o.ordered_on days FROM store_purchase_orders o JOIN store_receptions r ON r.order_id=o.id AND r.status='validee' WHERE o.supplier_id=s.id AND ($2::date IS NULL OR o.ordered_on>=$2) AND ($3::date IS NULL OR o.ordered_on<=$3) GROUP BY o.id) x) lead_real
     FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1`, [clubId, from ?? null, to ?? null]);
@@ -307,12 +320,12 @@ export async function reconciliation(clubId: number, from: string, to: string) {
   const receivables = await q<any>(`SELECT s.id, s.number, s.sale_date, s.due_date, k.code customer_code, k.last_name, k.first_name, s.net_cents, x.paid paid_cents, s.net_cents-x.paid rest_cents FROM store_sales s LEFT JOIN store_customers k ON k.id=s.customer_id
     JOIN LATERAL (SELECT COALESCE(SUM(amount_cents),0)::bigint paid FROM revenue_receipts WHERE revenue_id=s.revenue_id) x ON TRUE WHERE s.club_id=$1 AND s.status='validee' AND x.paid<s.net_cents ORDER BY s.due_date, s.id`, [clubId]);
   const credits = await q<any>(`SELECT n.id, n.number, n.issued_on, n.amount_cents, n.used_cents, n.amount_cents-n.used_cents rest_cents, k.code customer_code FROM store_credit_notes n LEFT JOIN store_customers k ON k.id=n.customer_id WHERE n.club_id=$1 AND n.used_cents<n.amount_cents ORDER BY n.issued_on, n.id`, [clubId]);
-  const inv = (await one<any>(`SELECT COALESCE(SUM(f.amount_cents),0)::bigint s, COALESCE(SUM(e.invoiced_cents) FILTER (WHERE NOT e.cancelled),0)::bigint e FROM store_purchase_invoices f JOIN expenses e ON e.id=f.expense_id WHERE f.club_id=$1 AND f.cancelled_at IS NULL AND f.invoice_date BETWEEN $2 AND $3`, P))!;
+  const inv = (await one<any>(`SELECT COALESCE(SUM(f.amount_cents),0)::bigint s FROM store_purchase_invoices f WHERE f.club_id=$1 AND f.cancelled_at IS NULL AND f.invoice_date BETWEEN $2 AND $3`, P))!;
   const finBuy = (await one<any>(`SELECT COALESCE(SUM(e.invoiced_cents),0)::bigint s FROM expenses e WHERE e.club_id=$1 AND e.data_origin='store' AND NOT e.cancelled AND e.invoice_date BETWEEN $2 AND $3`, P))!;
   const unbilled = await q<any>(`SELECT o.id, o.number, t.name supplier, COALESCE(r.s,0)::bigint received_cents, COALESCE(i.s,0)::bigint invoiced_cents FROM store_purchase_orders o JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id
     LEFT JOIN LATERAL (SELECT SUM(l.cost_cents)::bigint s FROM store_receptions x JOIN store_reception_lines l ON l.reception_id=x.id WHERE x.order_id=o.id AND x.status='validee') r ON TRUE
     LEFT JOIN LATERAL (SELECT SUM(amount_cents)::bigint s FROM store_purchase_invoices WHERE order_id=o.id AND cancelled_at IS NULL) i ON TRUE
-    WHERE o.club_id=$1 AND o.status<>'annulee' AND o.ordered_on IS NOT NULL AND (o.expense_id IS NOT NULL OR COALESCE(r.s,0)<>COALESCE(i.s,0)) ORDER BY o.id`, [clubId]);
+    WHERE o.club_id=$1 AND o.status<>'annulee' AND o.ordered_on IS NOT NULL AND (EXISTS (SELECT 1 FROM store_order_commitments k WHERE k.order_id=o.id) OR COALESCE(r.s,0)<>COALESCE(i.s,0)) ORDER BY o.id`, [clubId]);
   const stock = (await one<any>(`SELECT (SELECT COALESCE(SUM(stock_value_cents),0) FROM store_variants WHERE club_id=$1)::bigint variants_cents, (SELECT COALESCE(SUM(value_cents),0) FROM store_moves WHERE club_id=$1)::bigint ledger_cents,
       (SELECT COALESCE(SUM(stock_qty),0) FROM store_variants WHERE club_id=$1)::int variants_qty, (SELECT COALESCE(SUM(qty),0) FROM store_moves WHERE club_id=$1)::int ledger_qty`, [clubId]))!;
   // saisies manuelles qui feraient double emploi avec le Store
