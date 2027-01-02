@@ -6,7 +6,7 @@ import { pool, q } from '../db/index.js';
 import { HttpError } from './http.js';
 import { createPdf, type Brand, type Pdf } from './pdf.js';
 import { todayCasablanca } from './kpi-core.js';
-import { CONDITIONS, INVENTORY_STATUS, MOVE_TYPES, moveLabel, PO_STATUS, RETURN_MOTIVES, SETTLEMENTS, STOCK_STATES, VALUATION_LABELS, type Valuation } from './store-core.js';
+import { CONDITIONS, DESTINATIONS, INVENTORY_STATUS, MOVE_TYPES, moveLabel, PO_STATUS, RETURN_MOTIVES, SETTLEMENTS, STOCK_STATES, VALUATION_LABELS, type Valuation } from './store-core.js';
 import { byProduct, figures, profitability, reconciliation, replenishment, salesCount, stockBridge, stockVariants, supplierStats, spaceSql, type Filter } from './store-stats.js';
 import { dfr, VLABEL, withLabel } from './store.js';
 import { holders, issueLines } from './store-equipment.js';
@@ -36,7 +36,7 @@ export const STORE_REPORTS: Def[] = [
     async build(c) {
       if (c.asOf && c.asOf < todayCasablanca()) {
         const p: any[] = [c.clubId, c.asOf]; let w = ` AND ${spaceSql(c.filter.space)}`;
-        if (c.filter.categoryId) { p.push(c.filter.categoryId); w += ` AND (p.category_id=$${p.length} OR p.subcategory_id=$${p.length})`; } if (c.filter.productId) { p.push(c.filter.productId); w += ` AND p.id=$${p.length}`; } if (c.filter.supplierId) { p.push(c.filter.supplierId); w += ` AND p.supplier_id=$${p.length}`; }
+        if (c.filter.categoryId) { p.push(c.filter.categoryId); w += ` AND (p.category_id=$${p.length} OR p.subcategory_id=$${p.length})`; } if (c.filter.productId) { p.push(c.filter.productId); w += ` AND p.id=$${p.length}`; } if (c.filter.productIds?.length) { p.push(c.filter.productIds); w += ` AND p.id = ANY($${p.length}::int[])`; } if (c.filter.supplierId) { p.push(c.filter.supplierId); w += ` AND p.supplier_id=$${p.length}`; }
         const rows = (await q<any>(`SELECT p.sku, p.name, ${VLABEL} variant_label, k.name category, SUM(m.qty)::int qty, SUM(m.value_cents)::bigint value_cents FROM store_moves m JOIN store_variants v ON v.id=m.variant_id JOIN store_products p ON p.id=m.product_id JOIN store_categories k ON k.id=p.category_id LEFT JOIN store_sizes z ON z.id=v.size_id
           WHERE m.club_id=$1 AND m.move_date<=$2${w} GROUP BY p.sku, p.name, k.name, k.sort, z.label, z.sort, v.color, v.model, v.id HAVING SUM(m.qty)<>0 OR SUM(m.value_cents)<>0 ORDER BY k.sort, k.name, p.name, z.sort, v.id`, p)).map((r) => ({ ...r, product: withLabel(r.name, r.variant_label), unit: r.qty ? Math.round(r.value_cents / r.qty) : null }));
         return {
@@ -45,7 +45,7 @@ export const STORE_REPORTS: Def[] = [
           notes: [`${c.money ? `Valeur au coût d’entrée, méthode : ${VALUATION_LABELS[c.valuation]}. ` : ''}Situation reconstituée à partir du registre des mouvements datés au plus tard du ${dfr(c.asOf)}.`],
         };
       }
-      const rows = (await stockVariants(c.clubId, c.near, { categoryId: c.filter.categoryId, productId: c.filter.productId ?? undefined, scope: c.filter.space })).filter((r) => (r.sellable || r.qty !== 0) && (!c.filter.supplierId || r.supplier_id === c.filter.supplierId)); const products = byProduct(rows, c.near);
+      const rows = (await stockVariants(c.clubId, c.near, { categoryId: c.filter.categoryId, productId: c.filter.productId ?? undefined, scope: c.filter.space })).filter((r) => (r.sellable || r.qty !== 0) && (!c.filter.supplierId || r.supplier_id === c.filter.supplierId) && (!c.filter.productIds?.length || c.filter.productIds.includes(r.product_id))); const products = byProduct(rows, c.near);
       const cats = new Map<string, any>(); for (const r of rows) { const k = cats.get(r.category) ?? { name: r.category, refs: new Set(), qty: 0, value_cents: 0, sale_cents: 0 }; k.refs.add(r.product_id); k.qty += r.qty; k.value_cents += r.value_cents; k.sale_cents += r.qty * r.price_cents; cats.set(r.category, k); }
       const list = [...cats.values()].map((k) => ({ ...k, refs: k.refs.size }));
       return {
@@ -81,7 +81,7 @@ export const STORE_REPORTS: Def[] = [
     async build(c) {
       const f = { ...c.filter, clubId: c.clubId, from: c.from, to: c.to }; const [s] = await figures(f); const n = await salesCount(f);
       const p: any[] = [c.clubId, c.from, c.to]; let w = ''; if (c.filter.sellerId) { p.push(c.filter.sellerId); w += ` AND s.seller_id=$${p.length}`; }
-      const part = c.filter.productId || c.filter.categoryId || c.filter.supplierId;
+      const part = c.filter.productId || c.filter.productIds?.length || c.filter.categoryId || c.filter.supplierId;
       if (part) w += ` AND EXISTS (SELECT 1 FROM store_sale_lines l JOIN store_products p ON p.id=l.product_id WHERE l.sale_id=s.id${filterSql(c.filter, p)})`;
       const rows = (await q<any>(`SELECT s.number, s.sale_date, ${time.replace('%s', 's.sold_at')} AS hour, u.full_name seller, k.code customer, s.status, s.gross_cents, s.discount_cents, s.net_cents, (SELECT SUM(qty)::int FROM store_sale_lines WHERE sale_id=s.id) units,
           (SELECT string_agg(DISTINCT method_label, ', ') FROM store_sale_payments WHERE sale_id=s.id AND cancelled_at IS NULL) methods, s.net_cents-COALESCE((SELECT SUM(amount_cents) FROM revenue_receipts r WHERE r.revenue_id=s.revenue_id),0) rest_cents
@@ -101,6 +101,41 @@ export const STORE_REPORTS: Def[] = [
           { title: 'Par mode de règlement', cols: [{ k: 'name', h: 'Mode', w: 40 }, { k: 'n', h: 'Règlements', w: 14, t: 'int' }, { k: 'cents', h: 'Montant', w: 20, t: 'money' }], rows: methods, total: totals(methods, ['n', 'cents'], ['name', 'Total']), empty: 'Aucun règlement.' },
         ],
         notes: ['CA net = ventes brutes − remises − retours de la période (un retour diminue le chiffre d’affaires à sa propre date). Les ventes annulées sont listées pour mémoire et exclues des totaux.'],
+      };
+    },
+  },
+  {
+    key: 'ventes_detail', label: 'Ventes détaillées par article', description: 'Chaque article vendu : date, numéro, taille, couleur, quantité, prix et montant.', period: true, perms: ['store.manage', 'store.finance.read'], filters: ['product', 'category', 'seller', 'supplier'],
+    async build(c) {
+      const f = { ...c.filter, clubId: c.clubId, from: c.from, to: c.to }; const [s] = await figures(f); const p: any[] = [c.clubId, c.from, c.to]; let w = filterSql(c.filter, p); if (c.filter.sellerId) { p.push(c.filter.sellerId); w += ` AND s.seller_id=$${p.length}`; }
+      const rows = await q<any>(`SELECT s.number, s.sale_date, p.id product_id, p.name, z.label size, z.sort size_sort, concat_ws(' · ', NULLIF(v.color,''), NULLIF(v.model,'')) color, l.qty, l.unit_price_cents, l.discount_cents+l.share_discount_cents discount_cents, l.net_cents, u.full_name seller FROM store_sale_lines l JOIN store_sales s ON s.id=l.sale_id JOIN store_products p ON p.id=l.product_id JOIN store_variants v ON v.id=l.variant_id LEFT JOIN store_sizes z ON z.id=v.size_id LEFT JOIN users u ON u.id=s.seller_id
+        WHERE s.club_id=$1 AND s.status='validee' AND s.sale_date BETWEEN $2 AND $3${w} ORDER BY s.sale_date, s.id, l.id`, p); const by = groupLines(rows, 'net_cents');
+      return {
+        cards: [card('Ventes', fmtNum(new Set(rows.map((r) => r.number)).size)), card('Unités vendues', fmtNum(sum(rows, 'qty'))), card('Montant des ventes', fmtMoney(sum(rows, 'net_cents'))), card('Retours de la période', fmtMoney(s.returns)), card('CA net', fmtMoney(s.net))],
+        sections: [
+          { title: 'Total par produit et taille', cols: [{ k: 'name', h: 'Produit', w: 40 }, { k: 'size', h: 'Taille', w: 12 }, { k: 'color', h: 'Couleur', w: 18 }, { k: 'qty', h: 'Quantité', w: 12, t: 'int' }, { k: 'net_cents', h: 'Montant', w: 18, t: 'money' }], rows: by, total: totals(by, ['qty', 'net_cents'], ['name', 'Total']), empty: 'Aucune vente pour ce choix.' },
+          { title: 'Détail des ventes', cols: [{ k: 'sale_date', h: 'Date', w: 13, t: 'date' }, { k: 'number', h: 'Numéro', w: 19 }, { k: 'name', h: 'Produit', w: 23 }, { k: 'size', h: 'Taille', w: 8 }, { k: 'color', h: 'Couleur', w: 11 }, { k: 'qty', h: 'Quantité', w: 11, t: 'int' }, { k: 'unit_price_cents', h: 'Prix unitaire', w: 12, t: 'money' }, { k: 'discount_cents', h: 'Remise', w: 10, t: 'money' }, { k: 'net_cents', h: 'Montant', w: 13, t: 'money' }, { k: 'seller', h: 'Vendeur', w: 13 }], rows, total: totals(rows, ['qty', 'discount_cents', 'net_cents'], ['name', 'Total']), empty: 'Aucune vente pour ce choix.' },
+        ],
+        notes: ['Ventes annulées exclues. CA net = montant des ventes de la période − retours enregistrés pendant la période.'],
+      };
+    },
+  },
+  {
+    key: 'achats_detail', label: 'Achats détaillés par article', description: 'Chaque article reçu : date, fournisseur, espace, taille, couleur, quantité et coût ; puis les commandes et leur reste à livrer.', period: true, perms: ['store.finance.read', 'store.purchase'], filters: ['product', 'category', 'supplier'],
+    async build(c) {
+      const p: any[] = [c.clubId, c.from, c.to]; let w = filterSql({ ...c.filter, supplierId: null }, p); if (c.filter.supplierId) { p.push(c.filter.supplierId); w += ` AND s.id=$${p.length}`; } const item = `p.id product_id, p.name, z.label size, z.sort size_sort, concat_ws(' · ', NULLIF(v.color,''), NULLIF(v.model,'')) color, v.space, t.name supplier`; const space = (r: any) => ({ ...r, space_label: DESTINATIONS[r.space as keyof typeof DESTINATIONS] });
+      const rows = (await q<any>(`SELECT r.number, r.reception_date, ${item}, l.qty_received-l.qty_refused qty, l.cost_cents FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id JOIN store_suppliers s ON s.id=r.supplier_id JOIN third_parties t ON t.id=s.third_party_id JOIN store_variants v ON v.id=l.variant_id JOIN store_products p ON p.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id
+        WHERE r.club_id=$1 AND r.status='validee' AND l.qty_received>l.qty_refused AND r.reception_date BETWEEN $2 AND $3${w} ORDER BY r.reception_date, r.id, l.id`, p)).map((r) => ({ ...space(r), unit: Math.round(r.cost_cents / r.qty) })); const by = groupLines(rows, 'cost_cents');
+      const orders = (await q<any>(`SELECT o.number, o.order_date, ${item}, l.qty, COALESCE((SELECT SUM(y.qty_received-y.qty_refused) FROM store_reception_lines y JOIN store_receptions r ON r.id=y.reception_id WHERE y.order_line_id=l.id AND r.status='validee'),0)::int received FROM store_purchase_order_lines l JOIN store_purchase_orders o ON o.id=l.order_id JOIN store_suppliers s ON s.id=o.supplier_id JOIN third_parties t ON t.id=s.third_party_id JOIN store_variants v ON v.id=l.variant_id JOIN store_products p ON p.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id
+        WHERE o.club_id=$1 AND o.status IN ('commandee','partielle','receptionnee') AND o.order_date BETWEEN $2 AND $3${w} ORDER BY o.order_date, o.id, l.id`, p)).map((r) => ({ ...space(r), left: Math.max(0, r.qty - r.received) }));
+      return {
+        cards: [card('Entrées en stock', fmtNum(new Set(rows.map((r) => r.number)).size)), card('Unités reçues', fmtNum(sum(rows, 'qty'))), card('Montant des achats', fmtMoney(sum(rows, 'cost_cents'))), card('Reste à livrer', fmtNum(sum(orders, 'left')))],
+        sections: [
+          { title: 'Total par produit et taille', cols: [{ k: 'name', h: 'Produit', w: 40 }, { k: 'size', h: 'Taille', w: 12 }, { k: 'color', h: 'Couleur', w: 18 }, { k: 'qty', h: 'Quantité', w: 12, t: 'int' }, { k: 'cost_cents', h: 'Montant', w: 18, t: 'money' }], rows: by, total: totals(by, ['qty', 'cost_cents'], ['name', 'Total']), empty: 'Aucun achat reçu pour ce choix.' },
+          { title: 'Détail des achats reçus', cols: [{ k: 'reception_date', h: 'Date', w: 13, t: 'date' }, { k: 'number', h: 'Numéro', w: 19 }, { k: 'supplier', h: 'Fournisseur', w: 16 }, { k: 'space_label', h: 'Espace', w: 13 }, { k: 'name', h: 'Produit', w: 23 }, { k: 'size', h: 'Taille', w: 8 }, { k: 'color', h: 'Couleur', w: 11 }, { k: 'qty', h: 'Quantité', w: 11, t: 'int' }, { k: 'unit', h: 'Coût unitaire', w: 11, t: 'money' }, { k: 'cost_cents', h: 'Montant', w: 13, t: 'money' }], rows, total: totals(rows, ['qty', 'cost_cents'], ['name', 'Total']), empty: 'Aucun achat reçu pour ce choix.' },
+          ...(orders.length ? [{ title: 'Commandes de la période', cols: [{ k: 'order_date', h: 'Date', w: 13, t: 'date' }, { k: 'number', h: 'Numéro', w: 19 }, { k: 'supplier', h: 'Fournisseur', w: 16 }, { k: 'space_label', h: 'Espace', w: 13 }, { k: 'name', h: 'Produit', w: 23 }, { k: 'size', h: 'Taille', w: 8 }, { k: 'color', h: 'Couleur', w: 11 }, { k: 'qty', h: 'Commandé', w: 13, t: 'int' }, { k: 'received', h: 'Livré', w: 8, t: 'int' }, { k: 'left', h: 'Reste', w: 8, t: 'int' }] as RCol[], rows: orders, total: totals(orders, ['qty', 'received', 'left'], ['name', 'Total']) }] : []),
+        ],
+        notes: ['Les achats comptent à la date d’entrée en stock, frais et TVA compris. Les opérations annulées sont exclues. Une commande non livrée n’est pas comprise dans le montant des achats.'],
       };
     },
   },
@@ -264,9 +299,11 @@ export const STORE_REPORTS: Def[] = [
   },
 ];
 
+/** Lignes regroupées par produit, taille et couleur. */
+function groupLines(rows: any[], money: string) { const m = new Map<string, any>(); for (const r of rows) { const k = `${r.product_id}|${r.size}|${r.color}`; const g = m.get(k) ?? { name: r.name, size: r.size, sort: r.size_sort ?? -1, color: r.color, qty: 0, [money]: 0 }; g.qty += r.qty; g[money] += Number(r[money] ?? 0); m.set(k, g); } return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr') || a.color.localeCompare(b.color, 'fr') || a.sort - b.sort); }
 function filterSql(f: Filter, p: any[]) {
   let w = '';
-  if (f.productId) { p.push(f.productId); w += ` AND p.id=$${p.length}`; }
+  if (f.productId) { p.push(f.productId); w += ` AND p.id=$${p.length}`; } if (f.productIds?.length) { p.push(f.productIds); w += ` AND p.id = ANY($${p.length}::int[])`; }
   if (f.categoryId) { p.push(f.categoryId); w += ` AND (p.category_id=$${p.length} OR p.subcategory_id=$${p.length})`; }
   if (f.supplierId) { p.push(f.supplierId); w += ` AND p.supplier_id=$${p.length}`; }
   return w;

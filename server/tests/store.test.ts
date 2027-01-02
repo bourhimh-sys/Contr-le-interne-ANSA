@@ -344,7 +344,7 @@ describe('Clients', () => {
 
 describe('Rapports PDF et Excel', () => {
   it('chaque rapport s’affiche et s’exporte ; les montants Excel sont des nombres', async () => {
-    const list = await get('responsable_store', '/reports'); expect(list).toHaveLength(12); const P0 = `period=custom&from=${start}&to=${today}`;
+    const list = await get('responsable_store', '/reports'); expect(list).toHaveLength(14); const P0 = `period=custom&from=${start}&to=${today}`;
     for (const r of list) {
       const j = await get('responsable_store', `/reports/${r.key}?${P0}`); expect(j.sections.length, r.key).toBeGreaterThan(0); const pdf = await file('responsable_store', `/reports/${r.key}?format=pdf&${P0}`); expect(pdf.body.subarray(0, 5).toString(), r.key).toBe('%PDF-');
       const x = await file('responsable_store', `/reports/${r.key}?format=xlsx&${P0}`); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body); expect(wb.worksheets.length, r.key).toBe(j.sections.length + 1);

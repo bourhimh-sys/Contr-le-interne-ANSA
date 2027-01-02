@@ -1,12 +1,14 @@
 // États PDF : l'utilisateur coche les états qu'il veut, choisit la période et les filtres, puis télécharge un PDF unique
 // ou un fichier par état. La liste proposée dépend de ses droits ; le serveur applique de nouveau droits et périmètre.
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { useApp, useLoad, useToast } from '../lib/hooks';
 import { useRef_, opts } from '../lib/refs';
 import { useClubLogo } from '../lib/logo';
 import { Button, Card, Field, PageHeader, Select, Spinner, ErrorBox, inputCls, cx } from '../components/ui';
 import { dfr, monthLabel } from '../lib/format';
+import { ProductsField, StoreCard, useStoreFilters } from './etats-store';
 
 type Etat = { key: string; group: string; label: string; description: string };
 const LS = 'cdg.etats.selection';
@@ -50,14 +52,16 @@ export default function Etats() {
   useEffect(() => { write({ sel, kind, mode }); }, [sel, kind, mode]);
   const season = seasons.find((s: any) => String(s.id) === String(sid)) ?? null;
   const range = rangeOf(kind, month, season, custom);
-  const list = cat.data ?? [];
+  const list = cat.data ?? []; const [sp] = useSearchParams(); const shop = list.filter((e) => e.key.startsWith('store_')).map((e) => e.key); const sf = useStoreFilters(shop.length > 0); const [prods, setProds] = useState<number[]>([]);
   const valid = sel.filter((k) => list.some((e) => e.key === k));
   const groups = useMemo(() => Array.from(new Set(list.map((e) => e.group))), [list]);
   const toggle = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
   const setGroup = (g: string, on: boolean) => { const ks = list.filter((e) => e.group === g).map((e) => e.key); setSel(on ? Array.from(new Set([...sel, ...ks])) : sel.filter((k) => !ks.includes(k))); };
   const ok = valid.length > 0 && !!sid && !!range.from && !!range.to && range.from <= range.to;
 
-  const body = (keys: string[]) => ({ etats: keys, season_id: Number(sid), from: range.from, to: range.to, department_id: dep ? Number(dep) : null, team_id: team ? Number(team) : null, youth_category_id: ycat ? Number(ycat) : null });
+  const body = (keys: string[]) => ({ etats: keys, season_id: Number(sid), from: range.from, to: range.to, department_id: dep ? Number(dep) : null, team_id: team ? Number(team) : null, youth_category_id: ycat ? Number(ycat) : null, product_ids: prods.length ? prods : null });
+  const runStore = async (b: any, action: 'telecharger' | 'ouvrir') => { setBusy(action); try { const r = await postPdf(b); if (action === 'ouvrir') show(r); else { save(r.blob, r.name); toast('PDF téléchargé.'); } } catch (e: any) { toast(e?.message ?? String(e), 'bad'); } finally { setBusy(null); } };
+  const show = (r: { blob: Blob; name: string }) => { const u = URL.createObjectURL(r.blob); const w = window.open(u, '_blank'); if (!w) save(r.blob, r.name); setTimeout(() => URL.revokeObjectURL(u), 60_000); };
   const run = async (action: 'telecharger' | 'ouvrir') => {
     const ordered = list.filter((e) => valid.includes(e.key)).map((e) => e.key);
     setBusy(action);
@@ -67,7 +71,7 @@ export default function Etats() {
         toast(`${ordered.length} fichier(s) PDF téléchargé(s).`);
       } else {
         const r = await postPdf(body(ordered));
-        if (action === 'ouvrir') { const u = URL.createObjectURL(r.blob); const w = window.open(u, '_blank'); if (!w) save(r.blob, r.name); setTimeout(() => URL.revokeObjectURL(u), 60_000); }
+        if (action === 'ouvrir') show(r);
         else { save(r.blob, r.name); toast('PDF téléchargé.'); }
       }
     } catch (e: any) { toast(e?.message ?? String(e), 'bad'); } finally { setBusy(null); }
@@ -80,6 +84,7 @@ export default function Etats() {
       <PageHeader title="États PDF" subtitle="Cochez les états à éditer, choisissez la période, puis téléchargez un seul PDF ou un fichier par état. Le logo du club figure en en-tête de chaque document." />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
+          {shop.some((k) => /^store_(ventes|achats)_detail$/.test(k)) && sf.data && <StoreCard keys={shop} initial={sp.get('store') ?? 'ventes'} filters={sf.data} season={season} busy={!!busy} onRun={runStore} />}
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Button size="sm" onClick={() => setSel(list.map((e) => e.key))}>Tout cocher</Button>
             <Button size="sm" onClick={() => setSel([])}>Tout décocher</Button>
@@ -118,6 +123,7 @@ export default function Etats() {
                 <Select value={dep} onChange={setDep} placeholder={me?.restricted ? 'Tous mes départements' : 'Tout le club'} options={opts(deps)} /></Field>
               {can('sport.read') && <Field label="Équipe" help="Pour les matchs, les joueurs et les indicateurs sportifs."><Select value={team} onChange={setTeam} placeholder="Toutes" options={opts(teams)} /></Field>}
               {can('youth.read') && <Field label="Catégorie de jeunes" help="Pour les présences et l’école de loisirs."><Select value={ycat} onChange={setYcat} placeholder="Toutes" options={opts(ycats)} /></Field>}
+              {shop.length > 0 && !!sf.data?.products.length && <div><ProductsField products={sf.data.products} value={prods} onChange={setProds} /><p className="mt-1 text-xs text-ink-500">Pour les états du Store qui portent sur des produits : stock, mouvements, ventes et détails par article.</p></div>}
             </div>
           </Card>
           <Card title="Téléchargement">

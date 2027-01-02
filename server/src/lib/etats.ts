@@ -13,7 +13,7 @@ import { madPdf as mad, numPdf as num, dfrPdf as dfr, type Pdf } from './pdf.js'
 import { renderSections, buildReport, STORE_REPORTS } from './store-reports.js';
 import { loadRisks, riskSettings, kriBoard, levelOf, score, STATUSES as RSTATUS, STRATEGIES, LEVELS, SEVERITIES, KRI_STATUS, PROBABILITY, IMPACT } from './risks.js';
 
-export interface EtatParams {
+export interface EtatParams { products?: { id: number; name: string }[]; supplier?: { id: number; name: string } | null;
   req: Request; clubId: number; from: string; to: string;
   season: { id: number; label: string; start_date: string; end_date: string };
   departmentId: number | null; departmentName: string | null; teamId: number | null; youthCategoryId: number | null;
@@ -392,7 +392,7 @@ export const ETATS: Etat[] = [
     key: `store_${r.key}`, group: 'Store officiel', label: r.label, description: r.description, perms: r.perms, store: true,
     async render(pdf, p) {
       const st = (await one<any>('SELECT near_min_pct, valuation FROM store_settings WHERE club_id=$1', [p.clubId]))!; const today = todayCasablanca();
-      const rep = await buildReport(r.key, { clubId: p.clubId, from: p.from, to: p.to, filter: { clubId: p.clubId, from: p.from, to: p.to }, filterLabel: '', near: st.near_min_pct, valuation: st.valuation, money: userCan(p.req, 'store.finance.read') || userCan(p.req, 'store.purchase'), asOf: r.key === 'stock' && p.to < today ? p.to : null });
+      const rep = await buildReport(r.key, { clubId: p.clubId, from: p.from, to: p.to, filter: { clubId: p.clubId, from: p.from, to: p.to, ...(r.filters?.includes('product') && p.products?.length ? { productIds: p.products.map((x) => x.id) } : {}), ...(r.key.startsWith('achats') && p.supplier ? { supplierId: p.supplier.id } : {}) }, filterLabel: [r.filters?.includes('product') && p.products?.length ? productsText(p.products) : '', r.key.startsWith('achats') && p.supplier ? `fournisseur ${p.supplier.name}` : ''].filter(Boolean).join(' · '), near: st.near_min_pct, valuation: st.valuation, money: userCan(p.req, 'store.finance.read') || userCan(p.req, 'store.purchase'), asOf: r.key === 'stock' && p.to < today ? p.to : null });
       pdf.title(`Store : ${r.label.toLowerCase()}`, rep.subtitle); renderSections(pdf, rep);
     },
   })),
@@ -602,6 +602,7 @@ function riskFiche(pdf: Pdf, r: any) {
     ['Statut', `${RSTATUS[r.status]}${r.archived_at ? ' (archivé)' : ''}`], ['Actions', `${r.actions_total} au total · ${r.actions_open} ouverte(s) · ${r.actions_late} en retard · ${r.actions_done} réalisée(s)`]], { fs: 7.5 });
 }
 
+const productsText = (l: { name: string }[]) => `${l.length > 1 ? `${l.length} produits : ` : 'produit : '}${l.slice(0, 6).map((x) => x.name).join(', ')}${l.length > 6 ? ` et ${l.length - 6} autre(s)` : ''}`;
 /** États accessibles à l'utilisateur, selon ses droits, son périmètre et l'activation de l'école. */
 export async function availableEtats(req: Request) {
   const scope = await scopeOf(req);

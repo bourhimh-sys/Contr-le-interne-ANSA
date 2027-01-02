@@ -262,6 +262,8 @@ Les chiffres sont ceux enregistrés au moment de l'édition. Quand une valeur ne
 **Compte de résultat par département** : produits = montants dus des recettes non annulées (date d'opération dans la période, recettes seulement prévues exclues) ; charges = montants facturés des dépenses non annulées (date de facture dans la période) ; résultat = produits − charges.
 
 
+**Ventes et achats du Store.** Le premier bloc de la page édite les ventes, les achats, ou les deux, aux dates de votre choix. Raccourcis : aujourd'hui, ce mois, mois dernier, cette année, saison. Choisissez un ou plusieurs produits ; sans choix, tous y figurent. Pour les achats, vous pouvez aussi choisir le fournisseur. Le PDF donne le total par produit et taille, puis chaque ligne. Les opérations annulées sont exclues. Lien direct depuis les listes des ventes et des approvisionnements : **Télécharger en PDF**. Les mêmes rapports existent en Excel dans **Store : gestion complète > Rapports et statistiques**, un produit à la fois.
+
 ## Management des risques
 
 Rubrique **Management des risques** du menu (8 écrans). Démarche inspirée de l'ISO 31000:2018 (identifier, analyser, évaluer, traiter, surveiller) et du COSO ERM 2017 (gouvernance, responsabilités, suivi). Tout est enregistré dans la base du club et visible depuis tous les postes.

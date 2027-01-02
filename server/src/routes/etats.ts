@@ -1,7 +1,7 @@
 // États PDF au choix : catalogue (selon les droits) et génération d'un PDF regroupant les états cochés.
 import { Router } from 'express';
 import { z } from 'zod';
-import { one } from '../db/index.js';
+import { one, q } from '../db/index.js';
 import { ah, parse, requirePerm, audit, HttpError } from '../lib/http.js';
 import { zDate, zId, opt } from '../lib/crud.js';
 import { scopeOf } from '../lib/scope.js';
@@ -16,10 +16,17 @@ etats.get('/etats', requirePerm('dashboard.read'), ah(async (req, res) => {
   res.json((await availableEtats(req)).map(({ key, group, label, description }) => ({ key, group, label, description })));
 }));
 
+/** Produits et fournisseurs proposés aux filtres des états du Store, produits supprimés compris s'ils ont une histoire. */
+etats.get('/etats/store-filters', requirePerm('dashboard.read'), ah(async (req, res) => {
+  const keys = (await availableEtats(req)).filter((e) => e.store).map((e) => e.key); if (!keys.length) return void res.json({ products: [], suppliers: [] });
+  res.json({ products: await q(`SELECT p.id, p.name, p.sku, k.name category, p.deleted_at IS NOT NULL deleted FROM store_products p JOIN store_categories k ON k.id=p.category_id WHERE p.club_id=$1 AND (p.deleted_at IS NULL OR EXISTS (SELECT 1 FROM store_moves m WHERE m.product_id=p.id)) ORDER BY p.name`, [cid(req)]),
+    suppliers: keys.some((k) => k.startsWith('store_achats')) ? await q('SELECT s.id, t.name FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1 ORDER BY t.name', [cid(req)]) : [] });
+}));
+
 const bodySchema = z.object({
   etats: z.array(z.string().regex(/^[a-z_]{2,30}$/)).min(1, 'Cochez au moins un état.').max(40),
   season_id: opt(zId), from: zDate, to: zDate,
-  department_id: opt(zId), team_id: opt(zId), youth_category_id: opt(zId),
+  department_id: opt(zId), team_id: opt(zId), youth_category_id: opt(zId), product_ids: opt(z.array(zId).max(200)), supplier_id: opt(zId),
   cover: z.boolean().optional(),
 });
 
@@ -45,7 +52,10 @@ etats.post('/etats/pdf', requirePerm('dashboard.read'), ah(async (req: any, res)
   await own('departments', d.department_id); await own('teams', d.team_id); await own('youth_categories', d.youth_category_id);
   const depName = d.department_id ? (await one<any>('SELECT name FROM departments WHERE id=$1', [d.department_id]))?.name ?? null
     : scope ? (await one<any>(`SELECT string_agg(name, ', ' ORDER BY name) n FROM departments WHERE id = ANY($1::int[])`, [scope.deps]))?.n ?? null : null;
-  const p: EtatParams = { req, clubId, from: d.from, to: d.to, season, departmentId: d.department_id ?? null, departmentName: depName, teamId: d.team_id ?? null, youthCategoryId: d.youth_category_id ?? null, scope };
+  // choix du Store : produits et fournisseur du club uniquement
+  const ids = [...new Set(d.product_ids ?? [])]; const products = ids.length ? await q<{ id: number; name: string }>('SELECT id, name FROM store_products WHERE club_id=$1 AND id = ANY($2::int[]) ORDER BY name', [clubId, ids]) : []; if (products.length !== ids.length) throw new HttpError(400, 'Produit invalide.');
+  const supplier = d.supplier_id ? (await one<{ id: number; name: string }>('SELECT s.id, t.name FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1 AND s.id=$2', [clubId, d.supplier_id])) ?? null : null; if (d.supplier_id && !supplier) throw new HttpError(400, 'Fournisseur invalide.');
+  const p: EtatParams = { req, clubId, from: d.from, to: d.to, season, departmentId: d.department_id ?? null, departmentName: depName, teamId: d.team_id ?? null, youthCategoryId: d.youth_category_id ?? null, scope, products, supplier };
 
   const brand = await clubBrand(clubId);
   const single = list.length === 1;
@@ -64,7 +74,7 @@ etats.post('/etats/pdf', requirePerm('dashboard.read'), ah(async (req: any, res)
     await e.render(pdf, p);
   }
   const buf = await pdf.finish();
-  await audit(req, 'export', 'etats_pdf', null, null, { etats: list.map((e) => e.key), du: d.from, au: d.to, saison: season.label, departement: depName, equipe: d.team_id ?? null, categorie: d.youth_category_id ?? null });
+  await audit(req, 'export', 'etats_pdf', null, null, { etats: list.map((e) => e.key), du: d.from, au: d.to, saison: season.label, departement: depName, equipe: d.team_id ?? null, categorie: d.youth_category_id ?? null, ...(products.length ? { produits: products.map((x) => x.name) } : {}), ...(supplier ? { fournisseur: supplier.name } : {}) });
   const name = `${single ? list[0].key.replace(/_/g, '-') : 'etats'}-${d.from}-au-${d.to}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${name}"`);

@@ -1,6 +1,10 @@
 // Une opération = un formulaire = autant de lignes que nécessaire : approvisionnement, vente et distribution à plusieurs produits et tailles.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { pool, migrate, q, one } from '../src/db/index.js';
 import { createApp, createClubWithAdmin } from '../src/app.js';
 import { resetDeletionCache } from '../src/lib/deletion.js';
@@ -92,5 +96,21 @@ describe('Distribution interne : plusieurs équipements', () => {
   });
   it('historique : liste, recherche, bon PDF', async () => {
     const l = ok(await A[R].get('/api/store/issues?q=Chaussettes')); expect(l.total).toBe(2); expect(l.rows.map((x: any) => x.status).sort()).toEqual(['annulee', 'validee']); expect(ok(await A[R].get('/api/store/issues?q=mercredi')).total).toBe(1); const pdf = await A[R].get(`/api/store/issues/${d.id}/pdf`); expect(pdf.headers['content-type']).toContain('pdf');
+  });
+});
+
+describe('États PDF : ventes et achats, dates et produits choisis', () => {
+  const pdf = async (who: string, body: any) => { const r = await A[who].post('/api/etats/pdf').send({ cover: false, ...body }).buffer(true).parse((res: any, cb: any) => { const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); }); if (r.status !== 200) return { status: r.status, text: '' }; const f = path.join(os.tmpdir(), `st-${Date.now()}-${Math.random()}.pdf`); fs.writeFileSync(f, r.body); try { return { status: 200, text: execFileSync('pdftotext', ['-layout', f, '-']).toString() }; } finally { fs.unlinkSync(f); } };
+  const id = async (name: string) => (await one<any>('SELECT id FROM store_products WHERE name=$1', [name]))!.id; const report = async (key: string, q = '') => ok(await A[R].get(`/api/store/reports/${key}?period=custom&from=${start}&to=${today}${q}`));
+  it('ventes d’un produit : seulement ses lignes, total exact', async () => {
+    const d = await report('ventes_detail', `&product=${await id('Écharpe')}`); expect(d.sections[1].rows.map((r: any) => [r.name, r.qty, r.net_cents])).toEqual([['Écharpe', 3, 15000]]); expect(d.sections[1].total.net_cents).toBe(15000); const all = await report('ventes_detail'); expect(all.sections[1].total.net_cents).toBe(119000); expect(all.sections[1].rows.length).toBe(4);
+    const r = await pdf('admin', { etats: ['store_ventes_detail'], from: today, to: today, product_ids: [await id('Écharpe'), await id('Casquette')] }); expect(r.status).toBe(200); expect(r.text).toContain('Écharpe'); expect(r.text).toContain('Casquette'); expect(r.text).not.toContain('Maillot domicile'); expect(r.text).toMatch(/290,00 MAD/);
+  });
+  it('achats : opérations supprimées exclues, tous espaces, dates respectées', async () => {
+    const d = await report('achats_detail', `&product=${await id('Short')}`); expect(d.sections[1].rows.map((r: any) => [r.size, r.qty, r.space_label]).sort()).toEqual([['L', 10, 'Première équipe'], ['M', 10, 'Première équipe'], ['M', 6, 'Catégories de jeunes'], ['M', 6, 'École de loisir']].sort()); const t = await report('achats_detail'); const sql = await one<any>(`SELECT SUM(l.cost_cents)::bigint c FROM store_reception_lines l JOIN store_receptions r ON r.id=l.reception_id WHERE r.status='validee'`); expect(t.sections[1].total.cost_cents).toBe(sql!.c);
+    const both = await pdf('admin', { etats: ['store_ventes_detail', 'store_achats_detail'], from: today, to: today, product_ids: [await id('Gourde')] }); expect(both.text).toContain('Aucune vente pour ce choix'); expect(both.text).toContain('Gourde'); expect((await pdf('admin', { etats: ['store_achats_detail'], from: start, to: addDays(today, -1) })).text).toContain('Aucun achat');
+  });
+  it('filtres : droits, produit inconnu, dates inversées', async () => {
+    expect(ok(await A[R].get('/api/store/reports')).map((r: any) => r.key)).toEqual(expect.arrayContaining(['ventes_detail', 'achats_detail'])); const f = ok(await A.admin.get('/api/etats/store-filters')); expect(f.products.length).toBeGreaterThan(5); expect(f.suppliers.map((s: any) => s.name)).toContain('Atlas Sport'); expect((await pdf('admin', { etats: ['store_ventes_detail'], from: today, to: today, product_ids: [999999] })).status).toBe(400); expect((await pdf('admin', { etats: ['store_ventes_detail'], from: today, to: start })).status).toBe(400);
   });
 });

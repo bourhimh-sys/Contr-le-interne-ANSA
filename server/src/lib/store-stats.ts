@@ -12,11 +12,11 @@ import { addDays, monthEnd, monthStart, round2, todayCasablanca } from './kpi-co
 import { levelFill, margins, nearLimit, stockState, suggestedQty, DEST_KEYS, type Destination, type StockState } from './store-core.js';
 import { VLABEL, withLabel } from './store.js';
 
-export interface Filter { clubId: number; from?: string | null; to?: string | null; productId?: number | null; categoryId?: number | null; sellerId?: number | null; supplierId?: number | null; space?: StockScope }
+export interface Filter { clubId: number; from?: string | null; to?: string | null; productId?: number | null; productIds?: number[] | null; categoryId?: number | null; sellerId?: number | null; supplierId?: number | null; space?: StockScope }
 /** Lignes de stock de l'espace étudié (par défaut le Store des fans : chiffre d'affaires, marge et valeur commerciale ne portent que sur lui). */
 export const spaceSql = (s: StockScope = 'store') => (s === 'tous' ? 'TRUE' : s === 'equipements' ? `v.space<>'store'` : `v.space='${DEST_KEYS.includes(s) ? s : 'store'}'`);
 const inSpace = (col: string, s?: StockScope) => ` AND ${col} IN (SELECT v.id FROM store_variants v WHERE v.club_id=$1 AND ${spaceSql(s)})`;
-export const isFiltered = (f: Filter) => !!(f.productId || f.categoryId || f.sellerId || f.supplierId);
+export const isFiltered = (f: Filter) => !!(f.productId || f.productIds?.length || f.categoryId || f.sellerId || f.supplierId);
 
 // ------------------------------------------------------------ Périodes
 export type PeriodKey = 'today' | 'week' | 'month' | 'year' | 'custom';
@@ -52,7 +52,7 @@ function where(f: Filter, p: any[], date: string, opts: { seller?: string } = {}
   const add = (sql: (n: number) => string, v: any) => { p.push(v); w += ` AND ${sql(p.length)}`; };
   if (f.from) add((n) => `${date}>=$${n}`, f.from);
   if (f.to) add((n) => `${date}<=$${n}`, f.to);
-  if (f.productId) add((n) => `p.id=$${n}`, f.productId);
+  if (f.productId) add((n) => `p.id=$${n}`, f.productId); if (f.productIds?.length) add((n) => `p.id = ANY($${n}::int[])`, f.productIds);
   if (f.categoryId) add((n) => `(p.category_id=$${n} OR p.subcategory_id=$${n})`, f.categoryId);
   if (f.supplierId) add((n) => `p.supplier_id=$${n}`, f.supplierId);
   if (f.sellerId && opts.seller) add((n) => `${opts.seller}=$${n}`, f.sellerId);
@@ -82,7 +82,7 @@ export async function salesCount(f: Filter) {
   const p: any[] = [f.clubId]; let w = '';
   if (f.from) { p.push(f.from); w += ` AND s.sale_date>=$${p.length}`; } if (f.to) { p.push(f.to); w += ` AND s.sale_date<=$${p.length}`; }
   if (f.sellerId) { p.push(f.sellerId); w += ` AND s.seller_id=$${p.length}`; }
-  if (f.productId || f.categoryId || f.supplierId) {
+  if (f.productId || f.productIds?.length || f.categoryId || f.supplierId) {
     w += ` AND EXISTS (SELECT 1 FROM store_sale_lines l JOIN store_products p ON p.id=l.product_id WHERE l.sale_id=s.id${where({ ...f, from: null, to: null }, p, '')})`;
   }
   const r = (await one<any>(`SELECT COUNT(*)::int n, COALESCE(SUM(s.net_cents),0)::bigint s FROM store_sales s WHERE s.club_id=$1 AND s.status='validee'${w}`, p))!;
