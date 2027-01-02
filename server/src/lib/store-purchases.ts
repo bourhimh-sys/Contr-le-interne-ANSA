@@ -375,7 +375,7 @@ async function assertNewInvoice(x: Ctx, supplierId: number, no: string) {
 interface InvoiceBase { supplierId: number; receptionId: number | null; orderId: number | null; invoice_no: string; invoice_date: string; due_date: string; attachment_id: number | null; complementary?: boolean }
 interface Part { destination: Destination; amount: number }
 /** Facture sans engagement préalable : une dépense du club est créée pour chaque destination. */
-async function bookInvoice(x: Ctx, f: InvoiceBase & { parts: Part[]; ref: string; label: string }) {
+export async function bookInvoice(x: Ctx, f: InvoiceBase & { parts: Part[]; ref: string; label: string }) {
   await assertNewInvoice(x, f.supplierId, f.invoice_no); await assertPeriodOpen(x.clubId, f.invoice_date, x.c as any);
   const s = await supplierOf(x, f.supplierId); const parts = f.parts.filter((p) => p.amount > 0); const list: (Part & { expense_id: number })[] = [];
   for (const p of parts) {

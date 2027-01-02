@@ -8,7 +8,7 @@ import { DataTable } from '../../components/DataTable';
 import { dfr, mad } from '../../lib/format';
 import { Destination, DocLink, Facts, Muted, Notice, Pager, Qty, SearchBox, State, Table, VariantPicker, Warn, int, newKey, plural, useAct, useDebounced, usePaged, useStore } from './shared';
 
-interface EquipmentData { stock: any[]; teams: { id: number; name: string }[]; youth: { id: number; name: string }[]; school_categories: { id: number; name: string }[]; staff: string[] }
+export interface EquipmentData { stock: any[]; teams: { id: number; name: string }[]; youth: { id: number; name: string }[]; school_categories: { id: number; name: string }[]; staff: string[] }
 const KITS = ['premiere', 'ecole', 'jeunes'];
 const kitOptions = (meta: any) => KITS.map((value) => ({ value, label: meta.labels.destinations[value] as string }));
 /** Un seul choix par produit et couleur, toutes tailles comprises. */
@@ -77,7 +77,7 @@ function Confirm({ issue, onClose, onDone }: { issue: any; onClose: () => void; 
 }
 
 // ------------------------------------------------------------ Remise à une personne
-function IssueForm({ initial, data, onClose, onDone }: { initial: string; data: EquipmentData; onClose: () => void; onDone: (i: any) => void }) {
+export function IssueForm({ initial, data, onClose, onDone }: { initial: string; data: EquipmentData; onClose: () => void; onDone: (i: any) => void }) {
   const { meta } = useStore(); const { act, busy } = useAct(); const [key] = useState(newKey); const [err, setErr] = useState(''); const [space, setSpace] = useState(initial || 'premiere'); const items = useMemo(() => flat(data).filter((v) => v.destination === space), [data, space]); const people = useLoad<any[]>(() => api.get('/store/equipment/squad' + qs({ space })), [space]);
   const kinds = meta.labels.space_kinds[space] as string[]; const [f, setF] = useState({ kind: kinds[0], person: '', group: '', name: '', date: meta.today, notes: '', second: false, bill: false }); const set = (p: any) => setF({ ...f, ...p }); const [lines, setLines] = useState<{ v: any; qty: string }[]>([]); const single = f.kind === 'joueur' || f.kind === 'enfant'; const p = people.data?.find((x) => String(x.id) === f.person);
   const errors = [single ? !f.person && (f.kind === 'enfant' ? 'Choisissez le participant.' : 'Choisissez le joueur.') : f.kind === 'staff' ? f.name.trim().length < 2 && 'Indiquez le nom du membre du staff.' : !f.group && (f.kind === 'categorie' ? 'Choisissez la catégorie.' : 'Choisissez l’équipe.'), !lines.length && 'Ajoutez au moins un équipement.', lines.some((l) => !(Number(l.qty) > 0)) && 'Chaque quantité doit être d’au moins 1.', ...lines.filter((l) => Number(l.qty) > l.v.qty).map((l) => `« ${l.v.label} » : ${int(l.v.qty)} en stock seulement.`)].filter(Boolean) as string[];

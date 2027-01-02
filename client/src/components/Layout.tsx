@@ -25,7 +25,7 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: '/contrats', label: 'Contrats et engagements', perm: 'contracts.read', icon: 'M8 4h8l3 3v13H5V4h3zm1 7h6m-6 4h6', clubWide: true },
     { to: '/import', label: 'Importation', perm: 'import.run', icon: 'M12 3v12m-4-4l4 4 4-4M4 19h16', clubWide: true },
   ] },
-  { title: 'Store & gestion du stock', items: STORE_TABS.map((t) => ({ to: storePath(t.key), label: t.label, perm: 'store.read', any: t.any, icon: t.icon, end: !t.key })) },
+  { title: 'Store', items: STORE_TABS.map((t) => ({ to: storePath(t.key), label: t.label, perm: 'store.read', any: t.any, icon: t.icon, end: !t.key })) },
   { title: 'Management des risques', items: [
     { to: '/risques/tableau-de-bord', label: 'Tableau de bord des risques', perm: 'risk.read', icon: 'M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4zm0 6v4m0 3h.01' },
     { to: '/risques/cartographie', label: 'Cartographie des risques', perm: 'risk.read', icon: 'M4 4h5v5H4V4zm6 0h5v5h-5V4zm6 0h4v5h-4V4zM4 10h5v5H4v-5zm6 0h5v5h-5v-5zm6 0h4v5h-4v-5zM4 16h5v4H4v-4zm6 0h5v4h-5v-4zm6 0h4v4h-4v-4z' },

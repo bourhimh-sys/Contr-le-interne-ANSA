@@ -211,3 +211,12 @@ Une commande fournisseur peut servir trois **destinations**. La destination est 
 - **Pas de double comptage des dépenses** : `finance` vaut `creer`, `existante` (rattachée à une dépense déjà saisie) ou `aucune`. Une dépense semblable (même tiers, même montant, 92 jours) est signalée avant toute création. Un paiement antérieur à l'ouverture du compte solde la dépense sans modifier la trésorerie.
 - **Import Excel** (`store-import.ts`) : modèle, lecture, contrôle refait à chaque consultation, puis création de brouillons seulement. Doublons : numéro d'origine, facture, ou contenu identique lorsque les références manquent.
 - **Correction** : annuler la réception ou la facture (contre-mouvement tracé), puis ressaisir. Aucun mouvement n'est modifié.
+
+### Store simplifié : l'interface courante
+
+- **Quatre rubriques** (`client/src/pages/store/simple/`) : tableau de bord, stock, approvisionnements, ventes. Les écrans précédents restent accessibles par « Réglages et outils avancés » (`OLD_TABS`), hors du menu.
+- **Serveur** : `store-simple.ts` et `/api/store/simple/*`. Aucune table nouvelle, aucun stock parallèle : cette couche enchaîne les fonctions du moteur dans une seule transaction. Un approvisionnement est un achat direct (`store_receptions`, `kind = 'achat_direct'`) créé et validé d'un coup.
+- **Validation par une seule personne** : la séparation des responsabilités (`separation_duties`) ne s'applique pas à cette couche (`solo`). Elle reste active dans les outils avancés. Les droits et le journal d'audit s'appliquent toujours.
+- **Corriger un approvisionnement** : seules les lignes changées produisent des mouvements (nouvelle entrée, puis reprise de l'ancienne) ; la facture et son paiement sont annulés puis recréés au nouveau montant. Un écart de prix ne porte que sur les unités encore en stock : le coût des ventes passées ne change pas.
+- **Corriger une vente** : annulation et nouvelle vente dans la même transaction, liées dans l'historique.
+- **Doublons** : nom de produit déjà pris, facture déjà enregistrée, approvisionnement identique le même jour (à confirmer), double clic (`client_ref`).

@@ -96,7 +96,7 @@ Tous les noms, montants, seuils et objectifs qu'il contient sont inventés. **Ne
 ## Tests
 
 ```bash
-npm test        # 288 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
+npm test        # 304 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
                 # permissions, isolation entre clubs, budget et versions, opérations validées, persistance,
                 # alertes, import (doublons/erreurs), clôtures, exports PDF/Excel/CSV, journal d'audit,
                 # feuilles de match (texte, colonnes décalées, OCR de scans, noms proches, incohérences, ré-import),
@@ -104,7 +104,8 @@ npm test        # 288 tests : formules KPI (cas chiffrés), valeurs manquantes, 
                 # Store : calculs CMP / FIFO, ventes simultanées, droits, retours, inventaires, exports, rapprochement financier,
                 # équipements : commande mixte HT / TVA, échéancier, versement réparti, tailles, dotations,
                 # quatre espaces de stock : transferts, distributions, suppression des commandes annulées, renommage, centres de coût,
-                # tailles libres, anciennes commandes (saisie et Excel), doublons, stock initial
+                # tailles libres, anciennes commandes (saisie et Excel), doublons, stock initial,
+                # Store simplifié : entrée, vente, correction, ajustement
 ```
 
 Les tests d'intégration **réinitialisent** la base `TEST_DATABASE_URL` : ne jamais la faire pointer vers la base de production.

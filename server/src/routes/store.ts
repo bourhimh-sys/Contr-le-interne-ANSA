@@ -24,6 +24,7 @@ import { storeSalesRoutes } from './store-sales.js';
 import { storePurchaseRoutes } from './store-purchases.js';
 import { storeEquipmentRoutes } from './store-equipment.js';
 import { storeHistoryRoutes } from './store-history.js';
+import { storeSimpleRoutes } from './store-simple.js';
 import * as Z from '../lib/store-sizes.js';
 import { initialBreakdown } from '../lib/store-initial.js';
 
@@ -251,3 +252,4 @@ storeSalesRoutes(store);
 storePurchaseRoutes(store);
 storeEquipmentRoutes(store);
 storeHistoryRoutes(store);
+storeSimpleRoutes(store);

@@ -286,7 +286,39 @@ Rubrique **Management des risques** du menu (8 écrans). Démarche inspirée de 
 
 **Droits.** Consultation (risk.read), saisie (risk.write), validation (risk.validate : alertes, archivage, clôture, suppression). Par défaut : président et directeur général ont les trois ; responsables financier, sportif, formation et secrétariat consultent et saisissent ; l'auditeur consulte ; les stagiaires n'y ont pas accès sauf droit ajouté. Paramètres (seuils, catégories, KRI) : administrateur. Un compte limité à des départements ne voit que les risques et incidents de ses départements, pas les KRI ni les alertes (qui portent sur tout le club).
 
-## Store officiel et gestion du stock
+## Store
+
+Le Store tient en quatre rubriques. Le principe : **approvisionnement → entrée en stock → vente → sortie du stock**. Les quantités se mettent à jour toutes seules.
+
+Première utilisation : l'administrateur ouvre **Store** et clique sur **Mettre en service**.
+
+### Tableau de bord
+
+Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un mois ou « Toute l'année ». Deux boutons mènent directement à la vente et à l'approvisionnement.
+
+### Stock
+
+- **Nouveau produit** : nom, catégorie, espace, prix. Écrivez librement les tailles et les couleurs, séparées par des virgules. Chaque taille et chaque couleur a son propre stock.
+- **Rechercher** par nom, taille ou couleur ; filtrer par catégorie ou par espace.
+- Cliquez sur un produit pour le modifier, lui ajouter une taille ou une photo, et voir ses derniers mouvements.
+- **Ajuster** : saisissez la quantité réelle et le motif. L'écart est enregistré comme un mouvement.
+- **Distribuer des équipements** : sortie vers un joueur, une équipe ou le staff. Ce n'est jamais une vente.
+
+### Approvisionnements
+
+**Nouvel approvisionnement** : date, espace, produits, quantités, prix d'achat, puis **Valider**. Le stock augmente et la dépense est enregistrée dans les finances du club. Le fournisseur et la facture sont facultatifs.
+
+Pour corriger : ouvrez l'opération, **Modifier**, indiquez le motif. Le stock et la dépense suivent, l'ancienne version reste visible. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
+
+### Ventes
+
+Cherchez le produit, réglez la quantité, **Valider la vente**. Le prix s'affiche seul ; seul le responsable du Store peut le changer. Une quantité supérieure au stock est refusée. L'historique est en dessous, avec le ticket à imprimer, la correction et la suppression motivées.
+
+### Réglages et outils avancés
+
+Lien en bas du tableau de bord, réservé à l'encadrement : modes de paiement, inventaires, retours, anciennes commandes, rapports… Ces écrans, décrits ci-dessous, utilisent le même stock. Ils ne sont pas nécessaires au quotidien.
+
+## Store : outils avancés
 
 Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de son profil.
 
