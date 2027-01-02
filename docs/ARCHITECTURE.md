@@ -212,11 +212,14 @@ Une commande fournisseur peut servir trois **destinations**. La destination est 
 - **Import Excel** (`store-import.ts`) : modèle, lecture, contrôle refait à chaque consultation, puis création de brouillons seulement. Doublons : numéro d'origine, facture, ou contenu identique lorsque les références manquent.
 - **Correction** : annuler la réception ou la facture (contre-mouvement tracé), puis ressaisir. Aucun mouvement n'est modifié.
 
-### Store simplifié : l'interface courante
+### Store : rubriques quotidiennes
 
-- **Quatre rubriques** (`client/src/pages/store/simple/`) : tableau de bord, stock, approvisionnements, ventes. Les écrans précédents restent accessibles par « Réglages et outils avancés » (`OLD_TABS`), hors du menu.
+- **Cinq rubriques quotidiennes** (`client/src/pages/store/simple/`) : tableau de bord, stock, approvisionnements, ventes, distributions. Tous les autres écrans (`OLD_TABS`) sont au menu, sous « Store : gestion complète ».
+- **Saisie multiple commune** (`simple/Items.tsx`) : `useProducts` (articles proposés), `useItems` (lignes, contrôles, totaux), `Operation` (cadre du formulaire). Une opération = une requête = une transaction.
+- **Produit créé dans un approvisionnement** : la ligne porte `new_product` ; les lignes du même nom forment un seul produit, créé dans la même transaction.
+- **Distributions** (`/store/simple/distributions`, migration 017) : motif, responsable, statut. Annuler remet les articles en stock à leur coût de sortie ; corriger annule et remplace, avec l'avant et l'après au journal. Refusé après une restitution et pour les participants de l'école, dont la remise porte une échéance.
 - **Serveur** : `store-simple.ts` et `/api/store/simple/*`. Aucune table nouvelle, aucun stock parallèle : cette couche enchaîne les fonctions du moteur dans une seule transaction. Un approvisionnement est un achat direct (`store_receptions`, `kind = 'achat_direct'`) créé et validé d'un coup.
-- **Validation par une seule personne** : la séparation des responsabilités (`separation_duties`) ne s'applique pas à cette couche (`solo`). Elle reste active dans les outils avancés. Les droits et le journal d'audit s'appliquent toujours.
+- **Validation par une seule personne** : la séparation des responsabilités (`separation_duties`) ne s'applique pas à cette couche (`solo`). Elle reste active dans la gestion complète. Les droits et le journal d'audit s'appliquent toujours.
 - **Corriger un approvisionnement** : seules les lignes changées produisent des mouvements (nouvelle entrée, puis reprise de l'ancienne) ; la facture et son paiement sont annulés puis recréés au nouveau montant. Un écart de prix ne porte que sur les unités encore en stock : le coût des ventes passées ne change pas.
 - **Corriger une vente** : annulation et nouvelle vente dans la même transaction, liées dans l'historique.
 - **Doublons** : nom de produit déjà pris, facture déjà enregistrée, approvisionnement identique le même jour (à confirmer), double clic (`client_ref`).

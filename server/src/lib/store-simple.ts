@@ -2,7 +2,7 @@
 //
 // Cette couche n'a pas de stock à elle : elle enchaîne les fonctions du moteur (registre des mouvements, recettes et dépenses du club) dans
 // une seule transaction. Les données déjà enregistrées, les finances et les contrôles de la base restent donc les mêmes.
-// La personne qui saisit valide elle-même : la double validation de l'ancien module ne s'applique pas ici, chaque geste reste au journal.
+// La personne qui saisit valide elle-même : la double validation de la gestion complète ne s'applique pas ici, chaque geste reste au journal.
 import { q } from '../db/index.js';
 import { HttpError, audit, userCan } from './http.js';
 import { byProduct, figures, salesCount, stockVariants } from './store-stats.js';
@@ -11,6 +11,7 @@ import { all, applyMove, assertPast, lockVariants, madTxt, one, variantName, typ
 import * as K from './store-catalog.js';
 import * as P from './store-purchases.js';
 import * as S from './store-sales.js';
+import * as E from './store-equipment.js';
 import { supplierFor, UNKNOWN_SUPPLIER } from './store-history.js';
 import { createSize } from './store-sizes.js';
 import { Where, type Page } from './store-views.js';
@@ -71,12 +72,20 @@ export async function adjust(x: Ctx, d: { variant_id: number; qty: number; known
 }
 
 // ------------------------------------------------------------ Approvisionnements
-export interface SupplyIn { date: string; space: Space; supplier?: string | null; reference?: string | null; notes?: string | null; account_id?: number | null; confirm?: boolean; reason?: string | null; lines: (ArticleIn & { qty: number; unit_cost_cents: number })[] }
+export interface SupplyIn { date: string; space: Space; supplier?: string | null; reference?: string | null; notes?: string | null; account_id?: number | null; confirm?: boolean; reason?: string | null; lines: (ArticleIn & { new_product?: NewProduct | null; qty: number; unit_cost_cents: number })[] }
+/** Produit absent du catalogue, décrit sur la ligne même : il est créé avec l'opération, ou pas du tout si elle est refusée. */
+export interface NewProduct { name: string; category: string; sale_price_cents?: number | null }
 async function supplierId(x: Ctx, name?: string | null) {
   const n = text(name); if (!n) return supplierFor(x, null);
   const same = (await all(x.c, 'SELECT s.id, t.name FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1', [x.clubId])).find((s) => norm(s.name) === norm(n)); return (same ?? (await P.saveSupplier(x, null, { name: n }))).id as number;
 }
+async function newProducts(x: Ctx, d: SupplyIn) {
+  const groups = new Map<string, SupplyIn['lines']>(); for (const l of d.lines) if (l.new_product && !l.variant_id && !l.product_id) { const k = norm(l.new_product.name); groups.set(k, [...(groups.get(k) ?? []), l]); } if (!groups.size) return;
+  if (!userCan(x.req, 'store.manage')) throw new HttpError(403, 'Vous ne pouvez pas créer de produit : choisissez un produit déjà enregistré.');
+  for (const list of groups.values()) { const p = list[0].new_product!; const id = await createProduct(x, { ...p, space: d.space, purchase_price_cents: list[0].unit_cost_cents, variants: list.map((l) => ({ size: l.size, color: l.color })) }); for (const l of list) l.product_id = id; }
+}
 async function resolve(x: Ctx, d: SupplyIn) {
+  await newProducts(x, d);
   const lines: { variant_id: number; qty: number; unit_cost_cents: number }[] = []; for (const l of d.lines) lines.push({ variant_id: await article(x, l, d.space), qty: l.qty, unit_cost_cents: l.unit_cost_cents });
   if (new Set(lines.map((l) => l.variant_id)).size !== lines.length) throw new HttpError(400, 'Le même article (taille, couleur) figure deux fois : regroupez les quantités.');
   if (!P.goodsValue(lines)) throw new HttpError(400, 'Le montant total est nul : vérifiez les prix d’achat.'); return lines;
@@ -100,7 +109,7 @@ export async function createSupply(x0: Ctx, d: SupplyIn) {
 async function lockSupply(x: Ctx, id: any) {
   const r = await one(x.c, 'SELECT r.*, t.name supplier FROM store_receptions r JOIN store_suppliers s ON s.id=r.supplier_id JOIN third_parties t ON t.id=s.third_party_id WHERE r.id=$1 AND r.club_id=$2 FOR UPDATE OF r', [id, x.clubId]); if (!r) throw new HttpError(404, 'Approvisionnement introuvable.');
   if (r.status !== 'validee') throw new HttpError(409, r.status === 'annulee' ? 'Cet approvisionnement est déjà annulé.' : 'Cet approvisionnement n’est pas encore validé.');
-  if (r.kind !== 'achat_direct') throw new HttpError(409, 'Cette entrée vient d’une ancienne commande fournisseur : corrigez le stock par un ajustement, ou utilisez les outils avancés.');
+  if (r.kind !== 'achat_direct') throw new HttpError(409, 'Cette entrée vient d’une ancienne commande fournisseur : corrigez le stock par un ajustement, ou utilisez la gestion complète du Store.');
   return r;
 }
 const payments = (x: Ctx, id: number) => all(x.c, `SELECT COALESCE(p.group_id, p.id) id, MIN(p.payment_date) AS date, MIN(p.account_id) account_id, MIN(p.method) AS method, SUM(p.amount_cents)::bigint amount FROM expense_payments p JOIN store_invoice_parts k ON k.expense_id=p.expense_id JOIN store_purchase_invoices f ON f.id=k.invoice_id WHERE f.reception_id=$1 AND f.cancelled_at IS NULL GROUP BY 1 ORDER BY 1`, [id]);
@@ -109,7 +118,7 @@ async function unpay(x: Ctx, list: any[], reason: string) {
 }
 /** Correction : seules les lignes changées bougent, par des mouvements inverses tracés ; la dépense et son paiement suivent le nouveau montant. */
 export async function updateSupply(x0: Ctx, id: any, d: SupplyIn) {
-  const x = solo(x0); const r = await lockSupply(x, id); const reason = d.reason!.trim(); assertPast(x, d.date, 'La date'); if (r.extra_cost_cents) throw new HttpError(409, 'Cet achat comporte des frais répartis par l’ancien module : utilisez les outils avancés pour le corriger.');
+  const x = solo(x0); const r = await lockSupply(x, id); const reason = d.reason!.trim(); assertPast(x, d.date, 'La date'); if (r.extra_cost_cents) throw new HttpError(409, 'Cet achat comporte des frais répartis par l’ancien module : utilisez la gestion complète du Store pour le corriger.');
   const old = await all(x.c, 'SELECT * FROM store_reception_lines WHERE reception_id=$1 ORDER BY id', [r.id]); const supplier = await supplierId(x, d.supplier); const lines = await resolve(x, d); const vs = await lockVariants(x, [...old.map((l) => l.variant_id), ...lines.map((l) => l.variant_id)]);
   if (!d.confirm) { const t = await twin(x, d, supplier, lines, r.id); if (t) throw new HttpError(409, `Un approvisionnement identique existe déjà à cette date (${t}).`, { code: 'doublon_probable' }); }
   const moved = d.date !== r.reception_date; const was = new Map<number, any>(); for (const l of old) { const w = was.get(l.variant_id); const qty = l.qty_received - l.qty_refused; was.set(l.variant_id, w ? { ...w, qty: w.qty + qty, cost: w.cost + l.cost_cents, unit: null } : { qty, cost: l.cost_cents as number, unit: l.unit_cost_cents, move: l.move_id }); }
@@ -177,13 +186,29 @@ export const createSale = (x: Ctx, d: SaleIn) => sell(x, d);
 export const cancelSale = (x: Ctx, id: any, reason: string) => S.cancelSale(solo(x), id, { reason });
 /** Correction : l'ancienne vente est annulée et remplacée dans la même transaction ; les deux restent dans l'historique, liées. */
 export async function correctSale(x: Ctx, id: any, d: SaleIn) {
-  const s = await one(x.c, 'SELECT * FROM store_sales WHERE id=$1 AND club_id=$2', [id, x.clubId]); if (!s) throw new HttpError(404, 'Vente introuvable.'); if (!(await correctable(x.c, s))) throw new HttpError(409, 'Cette vente comporte une remise, un avoir, un retour ou un règlement partiel : elle se corrige dans les outils avancés.');
+  const s = await one(x.c, 'SELECT * FROM store_sales WHERE id=$1 AND club_id=$2', [id, x.clubId]); if (!s) throw new HttpError(404, 'Vente introuvable.'); if (!(await correctable(x.c, s))) throw new HttpError(409, 'Cette vente comporte une remise, un avoir, un retour ou un règlement partiel : elle se corrige dans la gestion complète du Store.');
+  const items = async (sale: number) => (await all(x.c, 'SELECT label, qty, unit_price_cents FROM store_sale_lines WHERE sale_id=$1 ORDER BY id', [sale])).map((l) => `${l.qty} × ${l.label} à ${madTxt(l.unit_price_cents)}`); const was = await items(s.id);
   await S.cancelSale(solo(x), id, { reason: d.reason! }); const n = await sell(x, { ...d, date: d.date ?? s.sale_date }, s.customer_id); await x.c.query('UPDATE store_sales SET cancel_reason=$2 WHERE id=$1', [s.id, `Corrigée, remplacée par ${n.number} : ${d.reason}`.slice(0, 500)]);
-  await audit(x.req, 'correction', 'store_sales', n.id, { vente: s.number, montant: s.net_cents }, { remplace: s.number, montant: n.net_cents }, d.reason!, x.c as any); return n.id as number;
+  await audit(x.req, 'correction', 'store_sales', n.id, { operation: s.number, date: s.sale_date, articles: was, montant: s.net_cents }, { operation: n.number, date: d.date ?? s.sale_date, articles: await items(n.id), montant: n.net_cents }, d.reason!, x.c as any); return n.id as number;
 }
 export async function correctable(c: Ctx['c'], s: any) {
   if (s.status !== 'validee' || s.discount_cents) return false; const p = await all(c, 'SELECT kind, amount_cents FROM store_sale_payments WHERE sale_id=$1 AND cancelled_at IS NULL', [s.id]);
   return p.length === 1 && p[0].kind === 'paiement' && p[0].amount_cents === s.net_cents && !(await one(c, 'SELECT 1 FROM store_returns WHERE sale_id=$1 UNION ALL SELECT 1 FROM store_orders WHERE sale_id=$1', [s.id]));
+}
+
+// ------------------------------------------------------------ Distributions internes : plusieurs articles pour un groupe, sous un seul numéro
+export interface GiveIn { date: string; space: Space; team_id?: number | null; youth_category_id?: number | null; group?: string | null; recipient?: string | null; motive: string; notes?: string | null; reason?: string | null; lines: { variant_id: number; qty: number }[] }
+/** Équipe ou catégorie du club, ou groupe écrit librement. Le stock de l'espace choisi, et lui seul, est utilisé. */
+export async function createGive(x: Ctx, d: GiveIn) {
+  const vs = await lockVariants(x, d.lines.map((l) => l.variant_id)); const off = [...vs.values()].find((v) => v.destination !== d.space); if (off) throw new HttpError(409, `« ${variantName(off)} » n’est pas dans le stock « ${DESTINATIONS[d.space]} » : choisissez un article de cet espace, ou transférez-le d’abord.`);
+  const kind = d.youth_category_id ? 'categorie' as const : 'equipe' as const;
+  return (await E.createIssues(x, { date: d.date, notes: d.notes, reason: d.motive, recipient: d.recipient, beneficiaries: [{ kind, team_id: d.youth_category_id ? null : d.team_id, youth_category_id: d.youth_category_id, name: d.youth_category_id || d.team_id ? null : d.group, lines: d.lines }] }))[0];
+}
+/** Correction : comme pour une vente, l'ancienne distribution est annulée et remplacée dans la même transaction. */
+export async function correctGive(x: Ctx, id: any, d: GiveIn) {
+  const b = await E.issueDetail(x.c, x.clubId, id); if (!['equipe', 'categorie'].includes(b.kind)) throw new HttpError(409, 'Cette remise est nominative : annulez-la ou enregistrez une restitution, puis saisissez-en une nouvelle.'); const reason = d.reason!.trim(); await E.cancelIssue(x, id, reason); const n = await E.issueDetail(x.c, x.clubId, await createGive(x, d));
+  await x.c.query('UPDATE store_issues SET cancel_reason=$2 WHERE id=$1', [b.id, `Corrigée, remplacée par ${n.number} : ${reason}`.slice(0, 500)]);
+  const view = (i: any) => ({ operation: i.number, date: i.issue_date, espace: i.space_label, beneficiaire: i.beneficiary, responsable: i.recipient, motif: i.reason, remarque: i.notes, articles: i.lines.map((l: any) => `${l.qty} × ${l.label}`) }); await audit(x.req, 'correction', 'store_issues', n.id, view(b), view(n), reason, x.c as any); return n.id as number;
 }
 
 // ------------------------------------------------------------ Tableau de bord et liste du stock

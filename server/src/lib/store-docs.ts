@@ -156,6 +156,7 @@ export function orderRows(lines: any[]) {
 export async function issuePdf(i: any, brand: Brand, st: StoreInfo, author: string, money: boolean, signature: Buffer | null = null) {
   const pdf = createPdf({ brand, title: `Bon de remise ${i.number}`, subtitle: `${i.space_label} · ${i.kind_label} · ${dfr(i.issue_date)}`, author, footer: `Bon de remise ${i.number}` });
   pdf.section('Bénéficiaire'); pdf.para([i.beneficiary, i.team && i.team !== i.beneficiary ? i.team : null].filter(Boolean).join(' — '), { bold: true, size: 10 });
+  const more = [i.recipient && `Responsable : ${i.recipient}`, i.reason && `Motif : ${i.reason}`].filter(Boolean).join(' · '); if (more) pdf.para(more); if (i.status === 'annulee') pdf.para(`DISTRIBUTION ANNULÉE : ${i.cancel_reason ?? ''}`, { bold: true });
   pdf.section('Équipements remis');
   pdf.table([{ h: 'Référence', w: 18 }, { h: 'Désignation', w: money ? 48 : 62 }, { h: 'Quantité', w: 10, align: 'right' }, ...(money ? [{ h: 'Valeur', w: 14, align: 'right' as const }] : []), { h: 'Rendu', w: 10, align: 'right' }], i.lines.map((l: any) => [l.sku, l.label, String(l.qty), ...(money ? [mad(l.cost_cents)] : []), String(l.returned)]), { fs: 8.5 });
   if (i.notes) pdf.para(i.notes);

@@ -288,39 +288,57 @@ Rubrique **Management des risques** du menu (8 écrans). Démarche inspirée de 
 
 ## Store
 
-Le Store tient en quatre rubriques. Le principe : **approvisionnement → entrée en stock → vente → sortie du stock**. Les quantités se mettent à jour toutes seules.
+Le menu **Store** contient les cinq rubriques du quotidien : tableau de bord, stock, approvisionnements, ventes, distributions. Le menu **Store : gestion complète** contient tous les autres écrans : catalogue, tailles, transferts, fournisseurs, commandes, inventaires, retours, rentabilité, rapports, paramètres.
+
+**Une opération = un seul formulaire = autant de produits, de tailles et de lignes que nécessaire.** Les quantités en stock se mettent à jour toutes seules.
 
 Première utilisation : l'administrateur ouvre **Store** et clique sur **Mettre en service**.
 
+### Remplir un formulaire
+
+Les approvisionnements, les ventes et les distributions se saisissent de la même façon : informations générales en haut, articles au centre, récapitulatif et validation en bas.
+
+- **Produit** : tapez quelques lettres, puis Entrée. « maillot M » choisit aussi la taille M.
+- **+ Autre taille** : ajoute une ligne du même produit, avec la taille suivante et le même prix. **+ Toutes ses tailles** ajoute une ligne par taille restante.
+- **+ Ajouter un article**, ou Entrée dans la quantité de la dernière ligne : nouvelle ligne. **✕** supprime la ligne.
+- Le total de chaque ligne et le total général se calculent seuls. Une ligne sans quantité est signalée et n'est pas enregistrée.
+- Toutes les lignes portent le même numéro d'opération. Si une seule ligne est refusée, rien n'est enregistré.
+
 ### Tableau de bord
 
-Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un mois ou « Toute l'année ». Deux boutons mènent directement à la vente et à l'approvisionnement.
+Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un mois ou « Toute l'année ». Trois boutons mènent directement à la vente, à l'approvisionnement et à la distribution.
 
 ### Stock
 
-- **Nouveau produit** : nom, catégorie, espace, prix. Écrivez librement les tailles et les couleurs, séparées par des virgules. Chaque taille et chaque couleur a son propre stock.
+- **Nouveau produit** : nom, catégorie, espace, prix. Écrivez librement les tailles et les couleurs, séparées par des virgules. Chaque combinaison a son propre stock.
 - **Rechercher** par nom, taille ou couleur ; filtrer par catégorie ou par espace.
 - Cliquez sur un produit pour le modifier, lui ajouter une taille ou une photo, et voir ses derniers mouvements.
 - **Ajuster** : saisissez la quantité réelle et le motif. L'écart est enregistré comme un mouvement.
-- **Distribuer des équipements** : sortie vers un joueur, une équipe ou le staff. Ce n'est jamais une vente.
 
 ### Approvisionnements
 
-**Nouvel approvisionnement** : date, espace, produits, quantités, prix d'achat, puis **Valider**. Le stock augmente et la dépense est enregistrée dans les finances du club. Le fournisseur et la facture sont facultatifs.
+**Nouvel approvisionnement** : date, fournisseur, espace de destination, facture, paiement, remarque, puis les articles avec leur quantité et leur prix d'achat. À la validation, le stock augmente et une seule dépense est enregistrée.
 
-Pour corriger : ouvrez l'opération, **Modifier**, indiquez le motif. Le stock et la dépense suivent, l'ancienne version reste visible. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
+- **Produit absent de la liste** : tapez son nom, puis **Créer le produit**. Indiquez sa catégorie, et son prix de vente pour le Store des fans. Il est créé à la validation. Réservé au responsable du Store et à l'administrateur.
+- **Taille ou couleur absente** : choisissez **+ Nouvelle taille…** ou **+ Nouvelle couleur…** dans la liste.
+
+Pour corriger : ouvrez l'opération, **Corriger**, indiquez le motif. Le numéro reste le même, le stock et la dépense suivent, l'avant et l'après restent visibles. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
 
 ### Ventes
 
-Cherchez le produit, réglez la quantité, **Valider la vente**. Le prix s'affiche seul ; seul le responsable du Store peut le changer. Une quantité supérieure au stock est refusée. L'historique est en dessous, avec le ticket à imprimer, la correction et la suppression motivées.
+Seuls les articles disponibles dans le Store des fans sont proposés, avec la quantité restante par taille. Une quantité supérieure au stock bloque la validation. Le prix s'affiche seul ; seul le responsable du Store peut le changer. L'historique est en dessous, avec le ticket à imprimer. Une vente corrigée est annulée et remplacée par une nouvelle ; les deux restent visibles et liées.
 
-### Réglages et outils avancés
+### Distributions
 
-Lien en bas du tableau de bord, réservé à l'encadrement : modes de paiement, inventaires, retours, anciennes commandes, rapports… Ces écrans, décrits ci-dessous, utilisent le même stock. Ils ne sont pas nécessaires au quotidien.
+Sorties internes de la première équipe, de l'école de loisir et des catégories de jeunes : date, espace, équipe ou catégorie, motif, responsable, remarque, puis les articles. Une distribution n'est jamais une vente : ni chiffre d'affaires, ni nouvelle dépense.
 
-## Store : outils avancés
+- **Corriger** ou **Annuler la distribution**, avec un motif : les articles reviennent en stock et l'ancienne version reste visible. Ce n'est plus possible après un retour.
+- Pour équiper chaque joueur à son nom, faire signer la réception ou enregistrer un retour : **Dotations et restitutions**.
+- Un article du Store des fans se distribue après un **transfert** vers l'espace concerné.
 
-Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de son profil.
+## Store : gestion complète
+
+Menu **Store : gestion complète**. Chacun ne voit que les écrans de son profil.
 
 ### Mise en service (administrateur, une seule fois)
 
@@ -332,7 +350,7 @@ Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de
 
 ### Vendre
 
-**Ventes > Nouvelle vente** : touchez un produit puis sa taille, ou scannez le code-barres. Ajoutez au besoin une remise, un client, plusieurs modes de paiement ou un avoir. La somme remise par le client donne la monnaie à rendre.
+**Caisse, journal et avoirs > Nouvelle vente** : touchez un produit puis sa taille, ou scannez le code-barres. Ajoutez au besoin une remise, un client, plusieurs modes de paiement ou un avoir. La somme remise par le client donne la monnaie à rendre.
 **Valider la vente** sort les articles du stock, enregistre la recette du club et propose le ticket PDF. Le nom du client est facultatif, sauf pour une vente à crédit.
 
 - Quantité supérieure au stock : refusée. Un réglage des **Paramètres du Store**, désactivé au départ, permet à l'administrateur de faire une exception justifiée.

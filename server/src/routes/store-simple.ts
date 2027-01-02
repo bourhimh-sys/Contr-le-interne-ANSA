@@ -7,6 +7,7 @@ import { action, opt, page, qs, requireAny, seesAllSales, seesCosts, settings, w
 import { once } from '../lib/store.js';
 import { periodOf } from '../lib/store-stats.js';
 import * as M from '../lib/store-simple.js';
+import { cancelIssue, issueDetail, issueFixable } from '../lib/store-equipment.js';
 import { journal } from '../lib/store-history.js';
 import { saleDetail } from '../lib/store-views.js';
 
@@ -14,8 +15,9 @@ const cid = (req: any) => req.user!.club_id as number; const id = (req: any) => 
 const SUPPLIES = requireAny('store.purchase', 'store.finance.read'); const SALES = requireAny('store.sell', 'store.manage', 'store.finance.read', 'store.validate');
 const label = opt(zText(30)); const count = opt(z.number().int().min(0).max(1000000));
 const product = z.object({ name: zText(150).min(2, 'Nom du produit obligatoire'), category: zText(80).min(2, 'Catégorie obligatoire'), space: zSpace, purchase_price_cents: opt(zMoney), sale_price_cents: opt(zMoney), min_stock: count });
-const supply = z.object({ date: zDate, space: zSpace, supplier: opt(zText(150)), reference: opt(zText(60)), notes: opt(zText(1000)), account_id: opt(zId), confirm: z.boolean().optional(), client_ref: zRef, lines: z.array(z.object({ variant_id: opt(zId), product_id: opt(zId), size: label, color: opt(zText(40)), qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300) });
+const supply = z.object({ date: zDate, space: zSpace, supplier: opt(zText(150)), reference: opt(zText(60)), notes: opt(zText(1000)), account_id: opt(zId), confirm: z.boolean().optional(), client_ref: zRef, lines: z.array(z.object({ variant_id: opt(zId), product_id: opt(zId), new_product: opt(z.object({ name: zText(150).min(2, 'Nom du produit obligatoire'), category: zText(80).min(2, 'Catégorie obligatoire'), sale_price_cents: opt(zMoney) })), size: label, color: opt(zText(40)), qty: zQty, unit_cost_cents: zMoney })).min(1, 'Ajoutez au moins un produit').max(300) });
 const sale = z.object({ date: opt(zDate), method_id: zId, notes: opt(zText(500)), client_ref: zRef, lines: z.array(z.object({ variant_id: zId, qty: zQty, unit_price_cents: zPrice })).min(1, 'Ajoutez au moins un produit').max(100) });
+const give = z.object({ date: zDate, space: z.enum(['premiere', 'ecole', 'jeunes'], 'Choisissez un espace d’équipement : le Store des fans vend, il ne distribue pas'), team_id: opt(zId), youth_category_id: opt(zId), group: opt(zText(150)), recipient: opt(zText(150)), motive: zText(200).min(3, 'Motif de la distribution obligatoire'), notes: opt(zText(500)), client_ref: zRef, lines: z.array(z.object({ variant_id: zId, qty: zQty })).min(1, 'Ajoutez au moins un article').max(300) });
 
 export function storeSimpleRoutes(r: Router) {
   r.get('/store/simple/dashboard', requirePerm('store.read'), ah(async (req, res) => {
@@ -45,4 +47,11 @@ export function storeSimpleRoutes(r: Router) {
   r.post('/store/simple/sales', requirePerm('store.sell'), action(sale, async (x, d) => (await once(x, d.client_ref, 'store_sales', (n) => detail(x.c, x.clubId, n) as any, async () => (await detail(x.c, x.clubId, (await M.createSale(x, d as any)).id)) as any)).row, { status: 201, stock: true }));
   r.put('/store/simple/sales/:id', requirePerm('store.validate'), action(sale.extend({ reason: zReason }), async (x, d, req) => detail(x.c, x.clubId, await M.correctSale(x, req.params.id, d as any)), { stock: true }));
   r.post('/store/simple/sales/:id/cancel', requirePerm('store.validate'), action(withReason, async (x, d, req) => { await M.cancelSale(x, req.params.id, d.reason); return detail(x.c, x.clubId, req.params.id); }, { stock: true }));
+
+  // ------------------------------------------------------------ Distributions internes (la liste est celle du moteur : /store/issues)
+  const given = async (c: any, clubId: number, n: any) => { const i = await issueDetail(c, clubId, n); return { ...i, fixable: issueFixable(i), editable: issueFixable(i) && ['equipe', 'categorie'].includes(i.kind) }; };
+  r.get('/store/simple/distributions/:id', requireAny('store.equip', 'store.manage', 'store.finance.read', 'store.validate'), ah(async (req, res) => { res.json({ ...(await given(pool, cid(req), id(req))), journal: await journal(cid(req), 'store_issues', id(req), seesCosts(req)) }); }));
+  r.post('/store/simple/distributions', requirePerm('store.equip'), action(give, async (x, d) => (await once(x, d.client_ref, 'store_issues', (n) => given(x.c, x.clubId, n) as any, async () => (await given(x.c, x.clubId, await M.createGive(x, d as any))) as any)).row, { status: 201, stock: true }));
+  r.put('/store/simple/distributions/:id', requirePerm('store.equip'), action(give.extend({ reason: zReason }), async (x, d, req) => given(x.c, x.clubId, await M.correctGive(x, req.params.id, d as any)), { stock: true }));
+  r.post('/store/simple/distributions/:id/cancel', requirePerm('store.equip'), action(withReason, async (x, d, req) => { await cancelIssue(x, req.params.id, d.reason); return given(x.c, x.clubId, req.params.id); }, { stock: true }));
 }

@@ -72,9 +72,9 @@ export const DEST_KEYS: Destination[] = ['premiere', 'ecole', 'jeunes', 'store']
 /** Espaces d'équipement sportif : distributions internes, jamais de vente. */
 export const KIT_SPACES: Destination[] = ['premiere', 'ecole', 'jeunes'];
 export const TRANSFER_STATUS: Record<string, string> = { en_attente: 'À valider', valide: 'Exécuté', annule: 'Annulé' };
-export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'Staff', equipe: 'Équipe', categorie: 'Catégorie de jeunes', enfant: 'Participant de l’école' };
+export const ISSUE_KINDS: Record<string, string> = { joueur: 'Joueur', staff: 'Staff', equipe: 'Équipe', categorie: 'Catégorie', enfant: 'Participant de l’école' };
 /** Bénéficiaires possibles dans chaque espace. */
-export const SPACE_KINDS: Record<string, string[]> = { premiere: ['joueur', 'staff', 'equipe'], jeunes: ['joueur', 'categorie', 'staff'], ecole: ['enfant', 'staff'] };
+export const SPACE_KINDS: Record<string, string[]> = { premiere: ['joueur', 'staff', 'equipe'], jeunes: ['joueur', 'categorie', 'staff', 'equipe'], ecole: ['enfant', 'staff', 'categorie', 'equipe'] };
 export const ISSUE_CONDITIONS: Record<string, string> = { reutilisable: 'Réutilisable (revient en stock)', hors_usage: 'Hors d’usage', perdu: 'Perdu' };
 /** Origine d'une opération dans l'historique des achats et du stock. */
 export const ORIGINS: Record<string, string> = { temps_reel: 'Commande enregistrée en temps réel', historique: 'Commande historique importée', stock_initial: 'Stock initial', ajustement: 'Ajustement d’inventaire' };

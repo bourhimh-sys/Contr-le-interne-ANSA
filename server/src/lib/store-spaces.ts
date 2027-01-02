@@ -20,10 +20,10 @@ export async function spacesOverview(clubId: number, near: number, from: string,
   const variants = await stockVariants(clubId, near, { scope: 'tous' });
   const moves = await q<any>(`SELECT v.space, COALESCE(SUM(m.qty) FILTER (WHERE m.qty>0 AND m.move_date BETWEEN $2 AND $3),0)::int entries, COALESCE(-SUM(m.qty) FILTER (WHERE m.qty<0 AND m.move_date BETWEEN $2 AND $3),0)::int exits,
       COALESCE(SUM(m.qty) FILTER (WHERE m.type='transfert_entree' AND m.move_date BETWEEN $2 AND $3),0)::int transfers_in, COALESCE(-SUM(m.qty) FILTER (WHERE m.type='transfert_sortie' AND m.move_date BETWEEN $2 AND $3),0)::int transfers_out,
-      COALESCE(-SUM(m.qty) FILTER (WHERE m.type IN ('dotation','retour_dotation')),0)::int distributed, COALESCE(-SUM(m.qty) FILTER (WHERE m.type='dotation' AND m.move_date BETWEEN $2 AND $3),0)::int distributed_period,
+      COALESCE(-SUM(m.qty) FILTER (WHERE m.type IN ('dotation','retour_dotation')),0)::int distributed, COALESCE(-SUM(m.qty) FILTER (WHERE m.type='dotation' AND m.move_date BETWEEN $2 AND $3 AND NOT EXISTS (SELECT 1 FROM store_issues c WHERE m.doc_type='dotation' AND c.id=m.doc_id AND c.status='annulee')),0)::int distributed_period,
       COALESCE(-SUM(m.value_cents) FILTER (WHERE m.type IN ('dotation','retour_dotation') AND m.move_date BETWEEN $2 AND $3),0)::bigint distribution_cost_cents
     FROM store_moves m JOIN store_variants v ON v.id=m.variant_id WHERE m.club_id=$1 GROUP BY v.space`, [clubId, from, to]);
-  const people = new Map((await q<any>(`SELECT space, COUNT(DISTINCT COALESCE('j' || player_id, 'e' || enrollment_id, kind || lower(beneficiary)))::int n FROM store_issues WHERE club_id=$1 GROUP BY space`, [clubId])).map((r) => [r.space, r.n as number]));
+  const people = new Map((await q<any>(`SELECT space, COUNT(DISTINCT COALESCE('j' || player_id, 'e' || enrollment_id, kind || lower(beneficiary)))::int n FROM store_issues WHERE club_id=$1 AND status<>'annulee' GROUP BY space`, [clubId])).map((r) => [r.space, r.n as number]));
   const f = { clubId, from, to, space: 'store' as const }; const sales = (await figures(f))[0]; const count = await salesCount(f); const top = (await figures(f, 'product')).filter((r) => r.units > 0).sort((a, b) => b.units - a.units || b.net - a.net).slice(0, 5);
   const spaces: SpaceFigures[] = DEST_KEYS.map((space) => {
     const products = byProduct(variants.filter((v) => v.destination === space), near); const live = products.filter((p) => p.sellable); const m = moves.find((r) => r.space === space) ?? {}; const units = products.reduce((a, p) => a + p.qty, 0);
@@ -53,7 +53,7 @@ export async function spaceDetail(clubId: number, near: number, space: Space, fr
     ...o.spaces.find((s) => s.space === space)!, products, low: replenishment(products, near).filter((r) => !r.never || r.suggested > 0), moves: (await moveList(pool, clubId, { from, to, space }, { limit: 15, offset: 0 })).rows,
     issues: kit ? (await issueList(pool, clubId, { space }, { limit: 15, offset: 0 })).rows : [],
     by_group: kit ? await q<any>(`SELECT COALESCE(CASE WHEN i.space='premiere' THEN t.name END, y.name, t.name, 'Sans équipe ni catégorie') name, COUNT(DISTINCT COALESCE('j' || i.player_id, 'e' || i.enrollment_id, i.kind || lower(i.beneficiary)))::int people, SUM(l.qty)::int given, SUM(l.qty-COALESCE(r.n,0))::int held, MAX(i.issue_date) last_date
-        FROM store_issue_lines l JOIN store_issues i ON i.id=l.issue_id LEFT JOIN teams t ON t.id=i.team_id LEFT JOIN youth_categories y ON y.id=i.youth_category_id LEFT JOIN LATERAL (SELECT SUM(qty) n FROM store_issue_returns WHERE line_id=l.id) r ON TRUE WHERE i.club_id=$1 AND i.space=$2 GROUP BY 1 ORDER BY 1`, [clubId, space]) : [],
+        FROM store_issue_lines l JOIN store_issues i ON i.id=l.issue_id LEFT JOIN teams t ON t.id=i.team_id LEFT JOIN youth_categories y ON y.id=i.youth_category_id LEFT JOIN LATERAL (SELECT SUM(qty) n FROM store_issue_returns WHERE line_id=l.id) r ON TRUE WHERE i.club_id=$1 AND i.space=$2 AND i.status<>'annulee' GROUP BY 1 ORDER BY 1`, [clubId, space]) : [],
     unlinked: space === 'ecole' ? (await first<any>('SELECT COUNT(*)::int n FROM school_items WHERE club_id=$1 AND variant_id IS NULL', [clubId]))!.n : 0,
   };
 }
