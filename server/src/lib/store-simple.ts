@@ -6,11 +6,12 @@
 import { q } from '../db/index.js';
 import { HttpError, audit, userCan } from './http.js';
 import { byProduct, figures, salesCount, stockVariants } from './store-stats.js';
-import { DEST_KEYS, DESTINATIONS, type Space } from './store-core.js';
+import { DEST_KEYS, DESTINATIONS, type Space, type Term } from './store-core.js';
 import { all, applyMove, assertPast, lockVariants, madTxt, one, variantName, type Ctx } from './store.js';
 import * as K from './store-catalog.js';
 import * as P from './store-purchases.js';
 import * as S from './store-sales.js';
+import { poDetail } from './store-views.js';
 import * as E from './store-equipment.js';
 import { supplierFor, UNKNOWN_SUPPLIER } from './store-history.js';
 import { createSize } from './store-sizes.js';
@@ -79,10 +80,12 @@ async function supplierId(x: Ctx, name?: string | null) {
   const n = text(name); if (!n) return supplierFor(x, null);
   const same = (await all(x.c, 'SELECT s.id, t.name FROM store_suppliers s JOIN third_parties t ON t.id=s.third_party_id WHERE s.club_id=$1', [x.clubId])).find((s) => norm(s.name) === norm(n)); return (same ?? (await P.saveSupplier(x, null, { name: n }))).id as number;
 }
-async function newProducts(x: Ctx, d: SupplyIn) {
-  const groups = new Map<string, SupplyIn['lines']>(); for (const l of d.lines) if (l.new_product && !l.variant_id && !l.product_id) { const k = norm(l.new_product.name); groups.set(k, [...(groups.get(k) ?? []), l]); } if (!groups.size) return;
+type NewLine = ArticleIn & { new_product?: NewProduct | null; unit_cost_cents: number; space?: Space };
+async function newProducts(x: Ctx, d: { space: Space; lines: NewLine[] }) {
+  const groups = new Map<string, NewLine[]>(); for (const l of d.lines) if (l.new_product && !l.variant_id && !l.product_id) { const k = norm(l.new_product.name); groups.set(k, [...(groups.get(k) ?? []), l]); } if (!groups.size) return;
   if (!userCan(x.req, 'store.manage')) throw new HttpError(403, 'Vous ne pouvez pas créer de produit : choisissez un produit déjà enregistré.');
-  for (const list of groups.values()) { const p = list[0].new_product!; const id = await createProduct(x, { ...p, space: d.space, purchase_price_cents: list[0].unit_cost_cents, variants: list.map((l) => ({ size: l.size, color: l.color })) }); for (const l of list) l.product_id = id; }
+  for (const list of groups.values()) { const p = list[0].new_product!; const space = list[0].space ?? d.space;   // les autres espaces du même produit sont ouverts ligne par ligne
+    const id = await createProduct(x, { ...p, space, purchase_price_cents: list[0].unit_cost_cents || null, variants: list.filter((l) => (l.space ?? d.space) === space).map((l) => ({ size: l.size, color: l.color })) }); for (const l of list) l.product_id = id; }
 }
 async function resolve(x: Ctx, d: SupplyIn) {
   await newProducts(x, d);
@@ -171,6 +174,43 @@ export async function supplyList(clubId: number, f: { from?: string; to?: string
 export async function supplyDetail(c: Ctx['c'], clubId: number, id: any) {
   const r = await one(c, `${SUPPLY_SQL} WHERE r.club_id=$1 AND r.id=$2`, [clubId, id]); if (!r) throw new HttpError(404, 'Approvisionnement introuvable.');
   return { ...supplyRow(r), lines: await all(c, `SELECT y.variant_id, v.product_id, p.name, z.label size, v.color, v.model, v.space, y.qty_received-y.qty_refused qty, y.unit_cost_cents, COALESCE(y.cost_cents,(y.qty_received-y.qty_refused)*y.unit_cost_cents)::bigint total_cents, y.counted_ref FROM store_reception_lines y JOIN store_variants v ON v.id=y.variant_id JOIN store_products p ON p.id=v.product_id LEFT JOIN store_sizes z ON z.id=v.size_id WHERE y.reception_id=$1 ORDER BY y.id`, [r.id]) };
+}
+
+// ------------------------------------------------------------ Bons de commande : la grille du fournisseur, en une seule étape
+// Une ligne par article, couleur et espace ; une quantité par taille ; prix hors taxes. Le moteur des commandes fait le reste : engagement,
+// livraisons partielles, factures, versements. Le stock n'augmente qu'à la livraison.
+export interface BonIn { date: string; expected_date?: string | null; supplier: string; notes?: string | null; vat_rate: number; terms?: Term[] | null; account_id?: number | null; delivered?: boolean; confirm?: boolean; lines: (ArticleIn & { new_product?: NewProduct | null; space: Space; qty: number; unit_cost_cents: number; expected_date?: string | null })[] }
+export async function createBon(x0: Ctx, d: BonIn) {
+  const x = solo(x0); const supplier = await supplierId(x, d.supplier); const ttc = (n: number) => Math.round(n * (1 + d.vat_rate / 100));
+  const priced = d.lines.map((l) => ({ ...l, unit_cost_cents: ttc(l.unit_cost_cents) })); await newProducts(x, { space: 'store', lines: priced });   // prix de la fiche : toutes taxes comprises
+  const lines: P.PoIn['lines'] = []; for (const [i, l] of d.lines.entries()) lines.push({ variant_id: await article(x, { ...l, product_id: l.product_id ?? priced[i].product_id }, l.space), space: l.space, qty: l.qty, unit_cost_cents: l.unit_cost_cents, expected_date: l.expected_date });
+  const same = d.confirm ? null : await one(x.c, `SELECT o.number FROM store_purchase_orders o JOIN store_purchase_order_lines l ON l.order_id=o.id WHERE o.club_id=$1 AND o.supplier_id=$2 AND o.order_date=$3 AND o.status<>'annulee' GROUP BY o.id HAVING SUM(l.qty)=$4 AND SUM(l.qty*l.unit_cost_cents)=$5 LIMIT 1`, [x.clubId, supplier, d.date, lines.reduce((a, l) => a + l.qty, 0), P.goodsValue(lines)]);
+  if (same) throw new HttpError(409, `Un bon identique existe déjà à cette date (${same.number}).`, { code: 'doublon_probable' });
+  const o = await P.savePo(x, null, { supplier_id: supplier, order_date: d.date, expected_date: d.expected_date, notes: d.notes, vat_rate: d.vat_rate, terms: d.terms, lines }); await P.submitPo(x, o.id); await P.validatePo(x, o.id); await P.placePo(x, o.id, d.date);
+  if (d.account_id) {
+    if (!userCan(x.req, 'store.pay') && !userCan(x.req, 'settings.manage')) throw new HttpError(403, 'Vous ne pouvez pas enregistrer de paiement : laissez « Pas encore payé ».');
+    const b = await poDetail(x.c, x.clubId, o.id); const first = b.terms.filter((t: any) => t.due_on === 'commande').reduce((a: number, t: any) => a + t.amount_cents, 0); const amount = b.terms.length ? first : b.total_cents;
+    if (!amount) throw new HttpError(400, 'L’échéancier ne prévoit aucun versement à la commande.'); await P.payOrder(x, o.id, { payment_date: d.date, account_id: d.account_id, amount_cents: amount });
+  }
+  if (d.delivered) await deliverBon(x, o.id, { date: d.date }); return o.id as number;
+}
+/** Livraison, totale ou partielle : réception et entrée en stock en une étape ; la facture, si elle est indiquée, porte sur ce qui vient d'être livré. */
+export async function deliverBon(x0: Ctx, id: any, d: { date: string; delivery_ref?: string | null; invoice_no?: string | null; lines?: { order_line_id: number; qty: number }[] | null }) {
+  const x = solo(x0); const rows = d.lines ?? (await poDetail(x.c, x.clubId, id)).lines.map((l: any) => ({ order_line_id: l.id, qty: l.left }));
+  const r = await P.createReception(x, id, { reception_date: d.date, delivery_ref: d.delivery_ref, lines: rows.map((l: any) => ({ order_line_id: l.order_line_id, qty_received: l.qty })) }); await P.validateReception(x, r.id); const no = text(d.invoice_no); if (!no) return;
+  if (!userCan(x.req, 'store.purchase')) throw new HttpError(403, 'La facture est enregistrée par le responsable des achats : laissez ce champ vide.');
+  const o = await poDetail(x.c, x.clubId, id); const done = o.status === 'receptionnee'; const amount = done ? o.to_invoice_cents ?? 0 : Math.min(o.to_invoice_cents ?? 0, o.received_cents - o.invoiced_cents);
+  if (amount <= 0) throw new HttpError(409, 'Cette commande est déjà entièrement facturée : laissez le numéro de facture vide.'); await P.addInvoice(x, id, { invoice_no: no, invoice_date: d.date, amount_cents: amount, final: done });
+}
+/** Tailles précisées après la commande : toute taille est possible, le nombre de pièces et le prix de chaque modèle ne changent pas. */
+export async function resizeBon(x: Ctx, id: any, rows: (ArticleIn & { model?: string | null; space: Space; qty: number })[]) {
+  const o = await P.lockPo(x, id, ['commandee', 'partielle'], 'répartie par taille'); const known = await all(x.c, 'SELECT v.id, v.product_id, v.space, v.color, v.model FROM store_purchase_order_lines l JOIN store_variants v ON v.id=l.variant_id WHERE l.order_id=$1', [o.id]); const out: { variant_id: number; qty: number }[] = [];
+  for (const r of rows) {
+    if (r.variant_id) { out.push({ variant_id: r.variant_id, qty: r.qty }); continue; } if (!r.qty) continue;
+    const m = known.find((v) => v.product_id === r.product_id && v.space === r.space && v.color.toLowerCase() === (r.color ?? '').toLowerCase() && v.model === (r.model ?? '')); if (!m) throw new HttpError(400, 'Cet article ne figure pas sur la commande.'); const p = await K.lockProduct(x, m.product_id);
+    out.push({ variant_id: await K.ensureVariant(x, { product_id: p.id, size_id: await sizeId(x, r.size, p.category_id), color: m.color, model: m.model, space: r.space }), qty: r.qty });
+  }
+  await P.resizePo(x, id, out);
 }
 
 // ------------------------------------------------------------ Ventes (Store des fans uniquement)

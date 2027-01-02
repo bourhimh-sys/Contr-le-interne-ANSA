@@ -96,7 +96,7 @@ Tous les noms, montants, seuils et objectifs qu'il contient sont inventés. **Ne
 ## Tests
 
 ```bash
-npm test        # 317 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
+npm test        # 322 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
                 # permissions, isolation entre clubs, budget et versions, opérations validées, persistance,
                 # alertes, import (doublons/erreurs), clôtures, exports PDF/Excel/CSV, journal d'audit,
                 # feuilles de match (texte, colonnes décalées, OCR de scans, noms proches, incohérences, ré-import),

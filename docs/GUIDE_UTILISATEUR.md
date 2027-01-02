@@ -324,6 +324,26 @@ Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un m
 
 Pour corriger : ouvrez l'opération, **Corriger**, indiquez le motif. Le numéro reste le même, le stock et la dépense suivent, l'avant et l'après restent visibles. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
 
+### Bons de commande
+
+**Approvisionnements > Nouveau bon de commande** reprend le tableau du fournisseur : une ligne par article et couleur, les tailles en colonnes, prix hors taxes, échéancier.
+
+- **Article** : tapez son nom. S'il n'existe pas, **Créer le produit**, puis description et catégorie. Le prix de vente n'est demandé que pour le Store des fans.
+- **Espace** : il se choisit sur chaque ligne. Un même bon peut servir les quatre espaces ; chacun porte sa part de la dépense.
+- **Colonnes** : Unique, Adultes (S à 3XL), Enfants (6 à 18 ans), ou toute autre taille ajoutée.
+- **+ Autre couleur, mêmes quantités** : copie la ligne, pour Home et Away par exemple.
+- **Coller depuis Excel** : copiez un bloc de quantités et collez-le dans la première case.
+- **Offert** : article sans prix, qui entre quand même en stock.
+- **Paiement** : l'échéancier propose 50 % à la commande et 50 % à la livraison. Le premier versement peut être enregistré tout de suite.
+
+Le stock n'augmente qu'à la livraison. Dans l'onglet **Bons de commande**, ouvrez le bon pour voir le livré, le reste et la situation, puis :
+
+- **Enregistrer une livraison**, totale ou partielle : les quantités entrent en stock.
+- **Répartir les tailles** si elles n'étaient pas connues à la commande : le total et le montant ne changent pas.
+- **Enregistrer un versement**, **une facture**, ou **annuler** la commande tant que rien n'est livré, facturé ni payé.
+
+Un bon enregistré ne se modifie pas : annulez-le, puis ressaisissez-le.
+
 ### Ventes
 
 Seuls les articles disponibles dans le Store des fans sont proposés, avec la quantité restante par taille. Une quantité supérieure au stock bloque la validation. Le prix s'affiche seul ; seul le responsable du Store peut le changer. L'historique est en dessous, avec le ticket à imprimer. Une vente corrigée est annulée et remplacée par une nouvelle ; les deux restent visibles et liées.
