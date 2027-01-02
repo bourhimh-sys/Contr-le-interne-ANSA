@@ -6,13 +6,14 @@ import { Badge, Button, Card, Field, PageHeader, Select, Spinner, Tabs, inputCls
 import { DataTable } from '../components/DataTable';
 import { FieldSpec, FormModal } from '../components/FormModal';
 import { dfr, dtfr, label, monthLabel } from '../lib/format';
+import { ExpenseRulesForm } from './expense-control';
 import { useClubLogo, OFFICIAL_LOGO_URL, OFFICIAL_LOGO_SHA256 } from '../lib/logo';
 
 export default function Settings() {
   const { can } = useApp();
   const [tab, setTab] = useState(can('settings.manage') ? 'club' : 'periodes');
   const tabs = [
-    ...(can('settings.manage') ? [{ value: 'club', label: 'Club' }, { value: 'saisons', label: 'Saisons' }, { value: 'categories', label: 'Catégories budgétaires' }, { value: 'departements', label: 'Départements' }] : []),
+    ...(can('settings.manage') ? [{ value: 'club', label: 'Club' }, { value: 'saisons', label: 'Saisons' }, { value: 'categories', label: 'Catégories budgétaires' }, { value: 'departements', label: 'Départements' }, { value: 'depenses', label: 'Contrôle des dépenses' }] : []),
     { value: 'tiers', label: 'Tiers' }, { value: 'periodes', label: 'Périodes et clôtures' },
     ...(can('settings.manage') ? [{ value: 'kpi', label: 'Définitions des KPI' }] : []),
   ];
@@ -20,7 +21,7 @@ export default function Settings() {
     <>
       <PageHeader title="Paramètres" subtitle="Tout le paramétrage est propre au club : aucune catégorie, aucun seuil ni objectif n'est imposé." />
       <Tabs value={tab} onChange={setTab} tabs={tabs} />
-      {tab === 'club' && <Club />}{tab === 'saisons' && <Seasons />}{tab === 'categories' && <Categories />}{tab === 'departements' && <Departments />}
+      {tab === 'depenses' && <ExpenseRulesForm />}{tab === 'club' && <Club />}{tab === 'saisons' && <Seasons />}{tab === 'categories' && <Categories />}{tab === 'departements' && <Departments />}
       {tab === 'tiers' && <ThirdParties />}{tab === 'periodes' && <Periods />}{tab === 'kpi' && <KpiDefs />}
     </>
   );

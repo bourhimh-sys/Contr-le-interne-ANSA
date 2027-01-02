@@ -32,7 +32,7 @@ describe('Suppression avec corbeille', () => {
   it('dépense avec paiement : impact affiché, suppression, puis restauration à l’identique', async () => {
     const e = await A.finance.post('/api/expenses').send({ category_id: cat['depense:DEP'], commitment_date: '2026-08-05', committed_cents: 15_000_00, invoiced_cents: 15_000_00, invoice_date: '2026-08-06', due_date: '2026-08-20' });
     expId = e.body.id;
-    await A.finance.post(`/api/expenses/${expId}/payments`).send({ payment_date: '2026-08-20', amount_cents: 5_000_00, account_id: bank });
+    await q(`INSERT INTO expense_payments(expense_id,payment_date,amount_cents,account_id) VALUES ($1,'2026-08-20',500000,$2)`, [expId, bank]);   // paiement antérieur au contrôle des dépenses : payée sans validation
     const before = { e: await dump('SELECT * FROM expenses WHERE id=$1', [expId]), p: await dump('SELECT * FROM expense_payments WHERE expense_id=$1', [expId]) };
     const imp = (await A.finance.get(`/api/deletion/expenses/${expId}`)).body;
     expect(imp).toMatchObject({ allowed: true, requires_reason: false, blockers: [] });

@@ -97,6 +97,9 @@ Départ = F1 du jour ; + restes à encaisser des **recettes dues** à leur éch�
 Les créances et dettes déjà échues sont placées en première période et chiffrées à part ; les recettes seulement prévues et les engagements
 non facturés sont affichés pour information et n'entrent pas dans le solde projeté.
 
+### Contrôle des dépenses
+`expense-control.ts` porte la règle unique : `assertPayable` est appelée avant tout paiement (Finances et Store), `validateExpense` par toute validation. Réglages dans `expense_rules` (migration 019) ; sans réglage, toute dépense est à valider. Seuls les paiements repris d'anciennes commandes y échappent.
+
 ### Alertes
 Évaluées toutes les 6 heures, à l'ouverture du tableau de bord et à la demande. Une règle exigeant un seuil est refusée sans seuil.
 Si la donnée surveillée est manquante, aucune alerte n'est émise. Les alertes liées à une opération (créance, dette, action, rapport, contrat)

@@ -9,6 +9,7 @@
 // Prix hors taxes si la commande porte un taux de TVA ; les dépenses et le coût du stock sont toujours TTC.
 // Le stock n'augmente qu'à la VALIDATION d'une réception, jamais à la commande ni à la facture.
 import { HttpError, assertCanEditValidated, assertPeriodOpen, audit } from './http.js';
+import { assertPayable } from './expense-control.js';
 import { allocate, DESTINATIONS, lineNet, orderTotals, partOf, type Destination, type PartLine, type Term } from './store-core.js';
 import { all, applyMove, assertPast, assertSeparation, fallbackCost, lockVariants, madTxt, nextNo, one, siblingIn, usableAccount, variantIn, variantName, type Ctx } from './store.js';
 
@@ -417,11 +418,11 @@ export async function addInvoice(x: Ctx, poId: any, d: InvoiceIn) {
       if (paid > amount) throw new HttpError(409, `Un acompte de ${madTxt(paid)} a déjà été versé${open.length > 1 ? ` pour « ${DESTINATIONS[e.destination as Destination]} »` : ''} : il dépasse le montant de cette facture.`);
       if (!amount) { if (d.final) await releaseCommitment(x, e.id, `dernière facture ${d.invoice_no.trim()}`); else left += e.committed_cents; continue; }
       const rest = d.final ? 0 : Math.max(0, e.committed_cents - amount); left += rest; await dropCommitment(x, e.id);
-      // la dépense change de nature (engagement → facture) : si elle avait été validée par les finances, elle est à valider de nouveau
-      await x.c.query('UPDATE expenses SET committed_cents=$2, invoiced_cents=$3, invoice_date=$4, due_date=$5, third_party_id=$6, attachment_id=$7, notes=$8, validated_by=NULL, validated_at=NULL WHERE id=$1',
+      // la dépense devient facturée : sa validation reste acquise jusqu'au montant validé ; au-delà, elle est à valider de nouveau
+      await x.c.query('UPDATE expenses SET committed_cents=$2, invoiced_cents=$3, invoice_date=$4, due_date=$5, third_party_id=$6, attachment_id=$7, notes=$8, validated_by=CASE WHEN $3 <= committed_cents THEN validated_by END, validated_at=CASE WHEN $3 <= committed_cents THEN validated_at END WHERE id=$1',
         [e.id, e.committed_cents - rest, amount, d.invoice_date, due, s.third_party_id, f.attachment_id, `${orderLabel(o, e.destination)} — facture ${d.invoice_no.trim()}`]);
       parts.push({ destination: e.destination, amount, expense_id: e.id });
-      if (rest > 0) await createCommitment(x, o, e.destination, rest, e.commitment_date, e.approver_name, true);
+      if (rest > 0) { const n = await createCommitment(x, o, e.destination, rest, e.commitment_date, e.approver_name, true); if (e.validated_at) await x.c.query('UPDATE expenses SET validated_by=$2, validated_at=$3 WHERE id=$1', [n, e.validated_by, e.validated_at]); }
     }
     inv = await insertInvoice(x, f, parts);
   }
@@ -467,6 +468,8 @@ async function payGroups(x: Ctx, steps: any[][], d: PayIn, entity: [string, numb
     allocate(take, due).forEach((amount, i) => { if (amount > 0) plan.push({ e: g[i], amount }); });
   }
   if (left > 0) throw new HttpError(400, `Paiement supérieur au reste à payer (${madTxt(rest)}).`);
+  // même règle que dans Finances : dépense validée et solde suffisant ; un paiement ancien ne fait que reprendre le passé
+  if (!d.historical) await assertPayable(x.req, plan.map((p) => p.e), { amount_cents: d.amount_cents, account_id: a.id, account_name: a.name, date, today: x.today, confirm: true, db: x.c });
   const how = d.method?.trim() || (a.type === 'caisse' ? 'Espèces' : 'Virement'); let lead: any = null;
   for (const { e, amount } of plan) {
     const p = (await one(x.c, 'INSERT INTO expense_payments(expense_id,payment_date,amount_cents,account_id,method,group_id,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [e.id, date, amount, a.id, how, lead?.id ?? null, x.userId]))!;

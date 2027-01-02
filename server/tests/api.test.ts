@@ -148,8 +148,11 @@ describe('4. Recettes, dépenses, persistance et KPI chiffrés', () => {
   it('dépenses : engagée, facturée, payée partiellement', async () => {
     const sal = await agents.finance.post('/api/expenses').send({ category_id: cat['depense:SAL'], commitment_date: '2025-08-01', committed_cents: 60_000_00, invoiced_cents: 60_000_00, invoice_date: '2025-08-28', due_date: '2025-09-05' });
     expect(sal.status).toBe(201);
+    const ok2 = async (id: number) => expect((await agents.admin.post(`/api/expenses/${id}/validate`).send({ confirm: true })).status).toBe(200);   // contrôle des dépenses : validée par une autre personne avant paiement
+    await ok2(sal.body.id);
     await agents.finance.post(`/api/expenses/${sal.body.id}/payments`).send({ payment_date: '2025-08-30', amount_cents: 60_000_00, account_id: bank });
     const dep = await agents.finance.post('/api/expenses').send({ category_id: cat['depense:DEP'], commitment_date: '2025-08-05', committed_cents: 15_000_00, invoiced_cents: 15_000_00, invoice_date: '2025-08-06', due_date: '2025-08-20' });
+    await ok2(dep.body.id);
     await agents.finance.post(`/api/expenses/${dep.body.id}/payments`).send({ payment_date: '2025-08-20', amount_cents: 5_000_00, account_id: bank });
     expect((await agents.finance.post(`/api/expenses/${dep.body.id}/payments`).send({ payment_date: '2025-08-21', amount_cents: 20_000_00, account_id: bank })).status).toBe(400);
     const eng = await agents.finance.post('/api/expenses').send({ category_id: cat['depense:DEP'], commitment_date: '2025-08-25', committed_cents: 7_000_00 });
@@ -228,6 +231,7 @@ describe('5. Alertes paramétrables', () => {
     const al = (await agents.finance.get('/api/alerts')).body.find((a: any) => a.reason.includes('Dette'));
     expect(al.status).toBe('ouverte');
     const dep = (await agents.finance.get('/api/expenses')).body.find((e: any) => e.status === 'echue_impayee');
+    if (!dep.validated_at) await agents.admin.post(`/api/expenses/${dep.id}/validate`).send({ confirm: true });
     await agents.finance.post(`/api/expenses/${dep.id}/payments`).send({ payment_date: '2025-08-31', amount_cents: 10_000_00, account_id: bank });
     await runAlerts(clubA, null, '2025-09-02');
     const after = (await agents.finance.get('/api/alerts')).body.find((a: any) => a.id === al.id);

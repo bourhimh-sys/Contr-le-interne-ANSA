@@ -54,6 +54,20 @@ Indiquez le responsable ayant validé l'engagement et joignez la pièce (PDF, im
 **Valider** une opération (responsable financier ou directeur général) la protège : ensuite seule une personne habilitée peut la modifier, avec un motif tracé.
 Une opération ne se supprime pas : elle s'**annule** avec motif (elle reste visible et sort des calculs).
 
+### Contrôle des dépenses : saisir, valider, payer
+
+1. **Saisir.** Si le budget de la catégorie est dépassé, l'application le dit avant d'enregistrer.
+2. **Valider.** Onglet **À valider** : montant, catégorie, auteur, pièce absente, dépassement de budget. Validez une dépense, plusieurs à la fois, ou refusez avec un motif. Le tableau de bord signale ce qui vous attend.
+3. **Payer.** Une dépense non validée ne peut pas être payée. Un paiement supérieur au solde du compte est refusé.
+
+- La personne qui saisit une dépense ne la valide pas elle-même.
+- **L'administrateur a accès à tout** : il peut valider ses propres saisies et confirmer malgré un avertissement. Son paiement vaut validation. Tout est inscrit au journal d'audit.
+- Pour désigner une autre personne : **Utilisateurs**, puis le droit « Valider des opérations ».
+- Une dépense refusée se corrige, puis repart à la validation. Une facture supérieure au montant validé aussi.
+- Une dépense payée étant validée, l'annulation de son paiement revient à l'administrateur.
+- La règle vaut aussi pour les achats du Store et de l'école.
+- **Paramètres > Contrôle des dépenses** : montant à partir duquel la validation est exigée, montant à partir duquel la pièce est obligatoire.
+
 ## 6. Trésorerie
 
 - **Situation** : soldes comptables, soldes des relevés, écarts, montants indisponibles, trésorerie disponible et réserves de fiabilité.

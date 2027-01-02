@@ -5,6 +5,7 @@ import { ah, parse, requirePerm, audit, HttpError, assertPeriodOpen, assertCanEd
 import { zDate, zCents, zId, opt, zText, crud } from '../lib/crud.js';
 import { scopeOf, isRestricted, inList, assertDepartment } from '../lib/scope.js';
 import { revenueStatus, expenseStatus, todayCasablanca, monthStart, monthEnd, monthsBetween } from '../lib/kpi-core.js';
+import { amountOf, budgetState, assertPayable, canValidate, expenseRules, isAdmin, needsValidation, validateExpense, validationIssues } from '../lib/expense-control.js';
 import { treasuryAt, kpiF1, treasuryForecast, budgetVsActual, getSeason } from '../lib/kpi.js';
 
 /** Recettes et dépenses créées par les modules École et Store : modifiables uniquement depuis ces modules (synchronisation garantie). */
@@ -306,12 +307,31 @@ finance.get('/expenses', requirePerm('finance.read'), ah(async (req, res) => {
   if (req.query.status) rows = rows.filter((r) => r.status === req.query.status);
   res.json(rows);
 }));
+// ------------------------------------------------------------ Contrôle des dépenses : règles du club, budget disponible, dépenses à valider
+finance.get('/expense-rules', requirePerm('finance.read'), ah(async (req, res) => { res.json(await expenseRules(cid(req))); }));
+finance.put('/expense-rules', requirePerm('settings.manage'), ah(async (req, res) => {
+  const d = parse(z.object({ validation: z.boolean(), validation_from_cents: zCents.min(0), receipt_from_cents: opt(zCents.min(0)) }), req.body); const before = await expenseRules(cid(req));
+  await q(`INSERT INTO expense_rules(club_id,validation,validation_from_cents,receipt_from_cents,updated_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (club_id) DO UPDATE SET validation=EXCLUDED.validation, validation_from_cents=EXCLUDED.validation_from_cents, receipt_from_cents=EXCLUDED.receipt_from_cents, updated_by=EXCLUDED.updated_by, updated_at=now()`, [cid(req), d.validation, d.validation_from_cents, d.receipt_from_cents ?? null, req.user!.id]);
+  const after = await expenseRules(cid(req)); await audit(req, 'update', 'expense_rules', cid(req), before, after); res.json(after);
+}));
+finance.get('/expenses/budget-check', requirePerm('finance.read'), ah(async (req, res) => {
+  const d = parse(z.object({ category_id: z.coerce.number().int().positive(), date: zDate, amount_cents: z.coerce.number().int().min(0), exclude: z.coerce.number().int().optional() }), req.query); await assertOwned('categories', d.category_id, cid(req));
+  res.json(await budgetState(cid(req), { ...d, departments: (await scopeOf(req))?.deps ?? null }));
+}));
+/** Dépenses en attente de validation, avec ce qu'il faut pour décider : budget, pièce, auteur. */
+finance.get('/expenses/pending', requirePerm('finance.read'), ah(async (req, res) => {
+  const r = await expenseRules(cid(req)); const p: any[] = [cid(req)]; const w = inList('e.department_id', (await scopeOf(req))?.deps, p);
+  const all = (await q<any>(`SELECT x.*, cu.full_name created_by_name, ru.full_name rejected_by_name FROM (${EXP_SELECT} WHERE e.club_id=$1 AND NOT e.cancelled AND e.validated_at IS NULL${w}) x LEFT JOIN users cu ON cu.id=x.created_by LEFT JOIN users ru ON ru.id=x.rejected_by ORDER BY x.commitment_date, x.id`, p)).filter((e) => needsValidation(r, e));
+  const rows: any[] = []; for (const e of all) { const paid = e.paid_cents >= amountOf(e); rows.push({ ...withExpStatus(e), amount_cents: amountOf(e), already_paid: paid, can_validate: userCan(req, 'finance.validate') && canValidate(req, e), issues: e.rejected_at ? [] : (await validationIssues(cid(req), e, r)).map((i) => i.text), no_receipt: !e.attachment_id }); }
+  const wait = rows.filter((e) => !e.rejected_at && !e.already_paid); res.json({ rules: r, rows, count: wait.length, total_cents: wait.reduce((a, e) => a + e.amount_cents, 0), to_decide: wait.filter((e) => e.can_validate).length, rejected: rows.filter((e) => e.rejected_at).length, paid_unvalidated: rows.filter((e) => e.already_paid && !e.rejected_at).length });
+}));
 finance.get('/expenses/:id', requirePerm('finance.read'), ah(async (req, res) => {
   await depOf(req, 'expenses', req.params.id);
   const e = await one(`${EXP_SELECT} WHERE e.id=$1 AND e.club_id=$2`, [req.params.id, cid(req)]);
   if (!e) throw new HttpError(404, 'Dépense introuvable.');
   const payments = await q(`SELECT p.*, a.name account_name, (SELECT id FROM bank_movements m WHERE m.payment_id=COALESCE(p.group_id, p.id)) movement_id FROM expense_payments p JOIN bank_accounts a ON a.id=p.account_id WHERE expense_id=$1 ORDER BY payment_date`, [req.params.id]);
-  res.json({ ...withExpStatus(e), payments });
+  const rules = await expenseRules(cid(req)); const need = needsValidation(rules, e); const who = await one<any>('SELECT (SELECT full_name FROM users WHERE id=$1) created, (SELECT full_name FROM users WHERE id=$2) rejected', [(e as any).created_by, (e as any).rejected_by]);
+  res.json({ ...withExpStatus(e), payments, needs_validation: need, can_validate: !(e as any).validated_at && userCan(req, 'finance.validate') && canValidate(req, e), created_by_name: who?.created ?? null, rejected_by_name: who?.rejected ?? null, issues: need ? (await validationIssues(cid(req), e, rules)).map((i) => i.text) : [] });
 }));
 
 async function checkExpenseRefs(d: any, clubId: number) {
@@ -342,7 +362,9 @@ finance.put('/expenses/:id', requirePerm('finance.write'), ah(async (req, res) =
   if (!before) throw new HttpError(404, 'Dépense introuvable.');
   if (before.cancelled) throw new HttpError(409, 'Dépense annulée : modification impossible.');
   const { reason, ...d } = parse(expenseSchema, req.body);
-  assertCanEditValidated(req, before, reason);
+  // dépense validée : compléter la facture ou joindre la pièce reste possible à la personne qui saisit ; au-delà du montant validé, elle est à valider de nouveau
+  const same = (k: string) => String((d as any)[k] ?? '') === String(before[k] ?? ''); const invoiceOnly = !!before.validated_at && !userCan(req, 'validated.edit') && ['third_party_id', 'category_id', 'department_id', 'contract_id', 'youth_category_id', 'commitment_date', 'committed_cents'].every(same);
+  if (!invoiceOnly) assertCanEditValidated(req, before, reason); const again = invoiceOnly && d.invoiced_cents != null && d.invoiced_cents > Math.max(before.committed_cents, before.invoiced_cents ?? 0);
   await checkExpenseRefs(d, cid(req));
   for (const dt of [before.commitment_date, before.invoice_date, d.commitment_date, d.invoice_date]) await assertPeriodOpen(cid(req), dt);
   const paid = await one<any>('SELECT COALESCE(SUM(amount_cents),0)::bigint s FROM expense_payments WHERE expense_id=$1', [before.id]);
@@ -352,16 +374,26 @@ finance.put('/expenses/:id', requirePerm('finance.write'), ah(async (req, res) =
       invoiced_cents=$11, invoice_date=$12, due_date=$13, approver_name=$14, attachment_id=$15, notes=$16 WHERE id=$1 AND club_id=$2 RETURNING *`,
     [before.id, cid(req), d.reference || null, d.third_party_id ?? null, d.category_id, d.department_id ?? null, d.contract_id ?? null, d.youth_category_id ?? null, d.commitment_date, d.committed_cents,
      d.invoiced_cents ?? null, d.invoice_date ?? null, d.due_date ?? null, d.approver_name ?? null, d.attachment_id ?? null, d.notes ?? null]);
-  await audit(req, before.validated_at ? 'update_validated' : 'update', 'expenses', before.id, before, row, reason);
-  res.json(row);
+  if (again || before.rejected_at) await q(`UPDATE expenses SET ${again ? 'validated_by=NULL, validated_at=NULL, ' : ''}rejected_by=NULL, rejected_at=NULL, reject_reason=NULL WHERE id=$1`, [before.id]);   // corrigée : de nouveau soumise à validation
+  await audit(req, before.validated_at ? 'update_validated' : 'update', 'expenses', before.id, before, row, again ? 'Facture supérieure au montant validé : à valider de nouveau.' : reason);
+  res.json(await one('SELECT * FROM expenses WHERE id=$1', [before.id]));
 }));
 
 finance.post('/expenses/:id/validate', requirePerm('finance.validate'), ah(async (req, res) => {
+  const { confirm } = parse(z.object({ confirm: z.boolean().optional() }), req.body ?? {});
   await depOf(req, 'expenses', req.params.id);
-  const r = await one<any>('UPDATE expenses SET validated_by=$3, validated_at=now() WHERE id=$1 AND club_id=$2 AND validated_at IS NULL AND NOT cancelled RETURNING *', [req.params.id, cid(req), req.user!.id]);
-  if (!r) throw new HttpError(409, 'Dépense introuvable, annulée ou déjà validée.');
-  await audit(req, 'validate', 'expenses', r.id, null, { validated_at: r.validated_at });
+  const r = await tx(async (c) => {
+    const e = (await c.query('SELECT * FROM expenses WHERE id=$1 AND club_id=$2 FOR UPDATE', [req.params.id, cid(req)])).rows[0]; if (!e) throw new HttpError(404, 'Dépense introuvable.');
+    return validateExpense(req, e, { confirm, db: c });
+  });
   res.json(r);
+}));
+/** Refus motivé : la dépense reste modifiable par la personne qui l'a saisie, et ne peut pas être payée. */
+finance.post('/expenses/:id/reject', requirePerm('finance.validate'), ah(async (req, res) => {
+  const { reason } = parse(z.object({ reason: zText().min(5, 'Motif du refus obligatoire (5 caractères minimum)') }), req.body); await depOf(req, 'expenses', req.params.id);
+  const e = await one<any>('SELECT * FROM expenses WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]); if (!e) throw new HttpError(404, 'Dépense introuvable.');
+  if (e.cancelled || e.validated_at) throw new HttpError(409, 'Dépense annulée ou déjà validée.'); if (!canValidate(req, e)) throw new HttpError(403, 'Vous avez saisi cette dépense : une autre personne habilitée, ou l’administrateur, doit se prononcer.');
+  await q('UPDATE expenses SET rejected_by=$2, rejected_at=now(), reject_reason=$3 WHERE id=$1', [e.id, req.user!.id, reason]); await audit(req, 'reject', 'expenses', e.id, null, { reference: e.reference, montant: amountOf(e) }, reason); res.json({ ok: true });
 }));
 finance.post('/expenses/:id/cancel', requirePerm('finance.write'), ah(async (req, res) => {
   await notFromModule(req, 'expenses', req.params.id);
@@ -378,7 +410,8 @@ finance.post('/expenses/:id/cancel', requirePerm('finance.write'), ah(async (req
 }));
 
 finance.post('/expenses/:id/payments', requirePerm('finance.write'), ah(async (req, res) => {
-  const d = parse(z.object({ payment_date: zDate, amount_cents: zCents.min(1, 'Montant strictement positif'), account_id: zId, method: opt(zText(40)) }), req.body);
+  const d = parse(z.object({ payment_date: zDate, amount_cents: zCents.min(1, 'Montant strictement positif'), account_id: zId, method: opt(zText(40)), confirm: z.boolean().optional() }), req.body);
+  await depOf(req, 'expenses', req.params.id);
   const e = await one<any>('SELECT * FROM expenses WHERE id=$1 AND club_id=$2', [req.params.id, cid(req)]);
   if (!e) throw new HttpError(404, 'Dépense introuvable.');
   if (e.cancelled) throw new HttpError(409, 'Dépense annulée.');
@@ -386,17 +419,22 @@ finance.post('/expenses/:id/payments', requirePerm('finance.write'), ah(async (r
   const s = await one<any>('SELECT COALESCE(SUM(amount_cents),0)::bigint s FROM expense_payments WHERE expense_id=$1', [e.id]);
   const cap = e.invoiced_cents ?? e.committed_cents;
   if (s.s + d.amount_cents > cap) throw new HttpError(400, `Paiement supérieur au reste à payer (${(cap - s.s) / 100} MAD).`);
-  const row = await one('INSERT INTO expense_payments(expense_id,payment_date,amount_cents,account_id,method,created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
-    [e.id, d.payment_date, d.amount_cents, d.account_id, d.method ?? null, req.user!.id]);
-  await audit(req, 'create', 'expense_payments', (row as any).id, null, { ...row, expense: e.reference });
+  const row = await tx(async (c) => {
+    const a = (await c.query('SELECT name FROM bank_accounts WHERE id=$1 FOR UPDATE', [d.account_id])).rows[0];   // deux paiements simultanés ne dépassent pas ensemble le solde
+    const now = (await c.query('SELECT * FROM expenses WHERE id=$1 FOR UPDATE', [e.id])).rows[0]; const paid = Number((await c.query('SELECT COALESCE(SUM(amount_cents),0)::bigint s FROM expense_payments WHERE expense_id=$1', [e.id])).rows[0].s);
+    if (now.cancelled || paid + d.amount_cents > amountOf(now)) throw new HttpError(409, 'Cette dépense vient d’être modifiée ou payée : actualisez la page.');
+    await assertPayable(req, [now], { amount_cents: d.amount_cents, account_id: d.account_id, account_name: a?.name, date: d.payment_date, today: todayCasablanca(), confirm: d.confirm, db: c });
+    const x = (await c.query('INSERT INTO expense_payments(expense_id,payment_date,amount_cents,account_id,method,created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [e.id, d.payment_date, d.amount_cents, d.account_id, d.method ?? null, req.user!.id])).rows[0];
+    await audit(req, 'create', 'expense_payments', x.id, null, { ...x, expense: e.reference }, null, c); return x;
+  });
   res.status(201).json(row);
 }));
 finance.delete('/payments/:id', requirePerm('finance.write'), ah(async (req, res) => {
   const { reason } = req.body ?? {};
   const x = await one<any>('SELECT p.*, e.validated_at FROM expense_payments p JOIN expenses e ON e.id=p.expense_id WHERE p.id=$1 AND e.club_id=$2', [req.params.id, cid(req)]);
   if (!x) throw new HttpError(404, 'Paiement introuvable.');
-  assertCanEditValidated(req, x, reason); await assertPeriodOpen(cid(req), x.payment_date);
   if (x.group_id) throw new HttpError(409, 'Ce paiement fait partie d’un versement réparti entre plusieurs dépenses : annulez-le depuis la commande fournisseur (Store > Achats et fournisseurs).');
+  assertCanEditValidated(req, x, reason); await assertPeriodOpen(cid(req), x.payment_date);
   if (await one('SELECT id FROM bank_movements WHERE payment_id=$1', [x.id])) throw new HttpError(409, "Paiement rapproché avec un relevé : annulez d'abord le rapprochement.");
   await q('DELETE FROM expense_payments WHERE id=$1', [x.id]);
   await audit(req, 'delete', 'expense_payments', x.id, x, null, reason);

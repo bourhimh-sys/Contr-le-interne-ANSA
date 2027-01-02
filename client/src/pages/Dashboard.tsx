@@ -7,6 +7,7 @@ import { ArchivesCard } from './Archives';
 import { KpiCard, kpiDisplay, periodLabel } from '../components/Kpi';
 import { dfr, mad, monthLabel, monthShort, num } from '../lib/format';
 import { useClubLogo } from '../lib/logo';
+import { PendingCard } from './expense-control';
 import { useNavigate } from 'react-router-dom';
 
 // Synthèse du management des risques sur le tableau de bord principal
@@ -63,6 +64,7 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader logo={logo} title={`Tableau de bord — ${me?.club?.name ?? ''}`} subtitle={`${monthLabel(data.month)} · saison ${season?.label} · calculé le ${new Date(data.computed_at).toLocaleString('fr-FR', { timeZone: 'Africa/Casablanca' })}`} />
+      {can('finance.read') && <PendingCard />}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <KpiCard title="Trésorerie disponible" item={f1} value={kpiDisplay(f1)} status={f1?.cumul.status} reason={f1?.cumul.reason} reserves={f1?.cumul.reserves} period={`au ${dfr(data.asOf)}`} updated={latest(u.receipts, u.payments, u.movements)} to="/tresorerie"
           sub={f1?.cumul.details ? `dont ${mad(f1.cumul.details.indisponible_cents, { compact: true })} indisponibles déduits` : undefined} tone={f1?.cumul.value < 0 ? 'bad' : null} />

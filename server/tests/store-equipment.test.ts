@@ -113,8 +113,9 @@ describe('Commande commune au Store, aux équipes et à l’école', () => {
     const mv = ok(await A.finance.post('/api/movements').send({ account_id: bank, mv_date: addDays(today, -18), label: 'VIR EQUIPEMENTIER', amount_cents: -5856600 }), 201);
     expect(ok(await A.finance.get(`/api/reconciliation?account_id=${bank}`)).suggestions).toHaveLength(1); expect((await A.finance.post(`/api/movements/${mv.id}/reconcile`).send({ payment_id: member })).status).toBe(404);
     ok(await A.finance.post(`/api/movements/${mv.id}/reconcile`).send({ payment_id: open[0].id })); expect(ok(await A.finance.get(`/api/reconciliation?account_id=${bank}`)).payments).toEqual([]);
-    expect((await raw('finance', `/supplier-payments/${member}/cancel`, { reason: 'Erreur de saisie' })).body.error).toMatch(/rapproché/); ok(await A.finance.post(`/api/movements/${mv.id}/unreconcile`).send({}));
-    await post('finance', `/supplier-payments/${member}/cancel`, { reason: 'Erreur de saisie' }); expect(await q('SELECT 1 FROM expense_payments')).toEqual([]);
+    expect((await raw('finance', `/supplier-payments/${member}/cancel`, { reason: 'Erreur de saisie' })).status).toBe(403); expect((await raw('admin', `/supplier-payments/${member}/cancel`, { reason: 'Erreur de saisie' })).body.error).toMatch(/rapproché/);   // dépenses validées : correction par l'administrateur
+    ok(await A.finance.post(`/api/movements/${mv.id}/unreconcile`).send({}));
+    await post('admin', `/supplier-payments/${member}/cancel`, { reason: 'Erreur de saisie' }); expect(await q('SELECT 1 FROM expense_payments')).toEqual([]);
     po = await post('finance', `/purchase-orders/${po.id}/payments`, { payment_date: addDays(today, -19), amount_cents: 5856600, account_id: bank });
   });
   it('délai par ligne : la commande est en retard, pas les chasubles attendues plus tard', async () => {

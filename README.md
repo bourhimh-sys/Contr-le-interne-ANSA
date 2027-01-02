@@ -96,7 +96,7 @@ Tous les noms, montants, seuils et objectifs qu'il contient sont inventés. **Ne
 ## Tests
 
 ```bash
-npm test        # 329 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
+npm test        # 339 tests : formules KPI (cas chiffrés), valeurs manquantes, conventions d'écart,
                 # permissions, isolation entre clubs, budget et versions, opérations validées, persistance,
                 # alertes, import (doublons/erreurs), clôtures, exports PDF/Excel/CSV, journal d'audit,
                 # feuilles de match (texte, colonnes décalées, OCR de scans, noms proches, incohérences, ré-import),
@@ -198,7 +198,7 @@ Menu **Store & gestion du stock** : tableau de bord, catalogue et variantes, sto
 quatre espaces de stock (première équipe, école de loisir, catégories de jeunes, Store des fans), transferts, distributions, commandes clients, clients, retours / échanges / avoirs, inventaires, rentabilité et rapprochement, rapports PDF / Excel, paramètres.
 Mode d'emploi : `docs/GUIDE_UTILISATEUR.md` (« Store officiel et gestion du stock ») ; règles de calcul et de contrôle : `docs/ARCHITECTURE.md`.
 
-- **Mise à jour d'une installation existante** : les migrations `013_store.sql`, `014_equipements.sql`, `015_espaces_stock.sql`, `016_tailles_historique.sql`, `017_distributions_multilignes.sql` et `018_effacement_definitif.sql` s'appliquent au démarrage ; elles ajoutent des tables et élargissent des contraintes, sans modifier les montants ni l'historique. Faites d'abord une sauvegarde.
+- **Mise à jour d'une installation existante** : les migrations `013_store.sql`, `014_equipements.sql`, `015_espaces_stock.sql`, `016_tailles_historique.sql`, `017_distributions_multilignes.sql`, `018_effacement_definitif.sql` et `019_controle_depenses.sql` s'appliquent au démarrage ; elles ajoutent des tables et élargissent des contraintes, sans modifier les montants ni l'historique. Faites d'abord une sauvegarde.
 - **Mise en service** : le Store reste vide tant qu'un administrateur ne l'a pas mis en service (menu Store). Aucun produit ni chiffre fictif n'est créé.
 - Données fictives du Store : uniquement dans le club de démonstration (`npm run seed`).
 
