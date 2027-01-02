@@ -31,7 +31,7 @@ Le schéma complet et commenté est dans `server/src/db/migrations/001_schema.sq
 
 Tableau de bord · Indicateurs (KPI) · Alertes · Rapports mensuels · Budget (saisie, versions, budget/réalisé) · Recettes et créances ·
 Dépenses et dettes · Trésorerie (situation, mouvements, rapprochement, prévisionnel, comptes) · Contrats · Importation ·
-Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
+Store & gestion du stock (18 écrans) · Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Utilisateurs · Journal d'audit · Mon compte.
 
 ## 4. Rôles
 
@@ -44,6 +44,9 @@ Performance sportive · Formation des jeunes · Gouvernance · Paramètres · Ut
 | Responsable sportif | Sport (dont notes médicales), lecture des KPI et du tableau de bord |
 | Responsable de la formation | Formation, lecture sport et KPI |
 | Responsable administratif | Contrats, gouvernance, lecture financière |
+| Responsable du Store | Module Store seul : produits, stock, achats, ventes, retours, rapports ; valide ce qu'il n'a pas préparé lui-même |
+| Magasinier (Store) | Module Store seul : consultation du stock, entrées et sorties motivées, réceptions, comptages, remise des équipements ; ne voit aucun coût |
+| Vendeur (Store) | Module Store seul : catalogue, ventes, commandes clients, tickets ; ne voit aucun coût |
 | Auditeur | Lecture seule de tous les modules et du journal d'audit (sans données médicales) |
 
 ## 5. Règles de calcul
@@ -111,3 +114,109 @@ Tables : `match_sheet_imports` (fichier, empreinte SHA-256, lecture brute, broui
 `minutes-analysis.ts` (découpage en phrases avec page, métadonnées, décisions / actions / problèmes / risques / propositions, responsables et échéances explicites, montants, suivi, analyse des questions)
 → `routes/archives.ts` (filtre de confidentialité SQL commun à toutes les requêtes, journal d'accès, historique des éléments, liens confirmés, plan d'action, tableau de bord, recherche, export).
 Aucune route de ce module n'écrit dans les tables financières.
+
+### Store et gestion du stock (migration 013)
+
+**Réutilisé, sans double saisie** : `third_parties` (fournisseurs), `revenues` / `revenue_receipts` (ventes, retours, encaissements), `expenses` / `expense_payments` (achats, paiements),
+`bank_accounts` (caisse et banque), `attachments` (photos, factures), `alerts`, `audit_log`, utilisateurs, permissions, KPI et états PDF. Les 28 tables nouvelles portent le préfixe `store_`.
+
+| Fichier (`server/src/lib/`) | Rôle |
+|---|---|
+| `store-core.ts` | Calculs purs : CMP, FIFO, répartitions exactes, marges, seuils |
+| `store.ts` | Mouvements de stock, verrous, numérotation, séparation des responsabilités, écritures financières |
+| `store-sales.ts`, `store-purchases.ts`, `store-inventories.ts`, `store-catalog.ts` | Opérations métier |
+| `store-stats.ts`, `store-kpis.ts` | Définition unique du chiffre d'affaires, du coût et de la marge |
+| `store-views.ts`, `store-alerts.ts`, `store-reports.ts`, `store-docs.ts` | Lecture, alertes, 11 rapports PDF / Excel, ticket de caisse |
+
+Routes : `/api/store/…` (`routes/store.ts`, `store-sales.ts`, `store-purchases.ts`). Interface : `client/src/pages/Store.tsx` et `client/src/pages/store/`.
+
+**Stock.** `store_moves` est un registre valorisé, une ligne par variante et par mouvement (stock avant, stock après, motif, document, auteur). La base refuse elle-même :
+une quantité changée sans mouvement (contrôle à la validation de la transaction), une ligne du registre modifiée ou supprimée, une sortie au-delà du stock qui n'est pas « forcée » et justifiée.
+Aucun stock ne devient négatif. Un réglage (`allow_forced_exit`, désactivé par défaut) permet à l'administrateur de forcer une vente, avec 10 caractères de justification au minimum.
+
+**Transactions et ventes simultanées.** Chaque opération est une transaction unique : pièce, mouvements, recette ou dépense, audit ; tout est enregistré ou rien. Les écritures du Store d'un club passent l'une après l'autre
+(verrou sur `store_settings`, puis sur les variantes dans l'ordre des identifiants). Une clé de demande évite qu'un double clic enregistre deux ventes.
+
+**Valorisation.** CMP ou FIFO au choix. Transport et autres coûts d'une commande sont répartis sur les articles et entrent dans leur coût. Une vente garde le coût du jour de la vente ; un changement de méthode ne vaut que pour l'avenir.
+
+| Indicateur | Formule |
+|---|---|
+| Chiffre d'affaires net | Ventes brutes − remises − retours et remboursements |
+| Coût des marchandises vendues | Σ quantités vendues × coût unitaire applicable − coût des produits repris |
+| Marge brute | Chiffre d'affaires net − coût des marchandises vendues |
+| Taux de marge / taux de marque | Marge ÷ coût / marge ÷ chiffre d'affaires net |
+| Résultat commercial | Marge brute − pertes − dons et échantillons ± écarts d'inventaire ± écarts entre factures et réceptions |
+| Résultat réel du Store | Résultat commercial − autres dépenses du département du Store |
+
+**Écritures dans la comptabilité du club** (`data_origin = 'store'`, non modifiables depuis Finances ni depuis la corbeille) :
+
+| Opération du Store | Écriture |
+|---|---|
+| Vente | Recette `STO-VTE-…` (catégorie « Merchandising ») et un encaissement par mode de paiement, sur son compte |
+| Retour, échange | Recette négative `STO-RET-…` ; remboursement = encaissement négatif ; avoir utilisé = compensation sans mouvement d'argent |
+| Vente annulée | Recette annulée, stock rétabli par un mouvement inverse |
+| Commande passée au fournisseur | Dépense engagée `STO-CDF-…` (catégorie « Achats de marchandises (Store) ») |
+| Facture, paiement | Dépense comptabilisée, puis paiement sur le compte choisi |
+
+La valeur du stock est suivie à part (tableau de bord, rapports, état financier) : un achat est une dépense du club à la facture, mais un coût du Store seulement à la vente.
+Le **rapprochement** compare ventes et recettes, règlements et encaissements, factures et dépenses, stock et registre.
+
+**Séparation des responsabilités** (active par défaut) : on ne valide pas sa propre commande, son propre achat direct ni son propre inventaire ; on n'annule pas et on ne rembourse pas sa propre vente.
+L'administrateur peut passer outre avec une justification, conservée dans l'opération et dans le journal d'audit.
+
+### Équipements et dotations (migration 014)
+
+> Les trois « destinations » de cette version sont devenues **quatre espaces de stock** avec la migration 015 (section suivante), qui fait foi pour le stock et les centres de coût.
+
+Une commande fournisseur peut servir trois **destinations**. La destination est portée par la fiche produit et figée dès le premier document.
+
+| Destination | Dépense du club | Stock | Usage |
+|---|---|---|---|
+| Vente au Store | « Achats de marchandises (Store) », service du Store | `store_moves` | Ventes, marge et résultat du Store |
+| Équipes et staff | « Équipements et matériel sportif » (modifiable dans les paramètres) | `store_moves`, hors valeur et résultat du Store | Dotations (`store_issues`) |
+| École de loisirs | « École – Matériel et équipements », service de l'école | `school_stock_moves` du module École, aucun second stock | Remise aux enfants dans le module École |
+
+- **Montants** (`orderTotals`) : prix et frais hors taxes si la commande porte un taux de TVA ; TVA = total HT × taux. Frais et TVA sont répartis au prorata de la valeur des articles et entrent dans leur coût (TTC). Un article offert a un prix et un coût nuls.
+- **Une dépense par destination** : `store_order_commitments` (engagement à facturer) et `store_invoice_parts` (part de chaque facture). Par défaut, une facture se répartit selon ce qui reste à facturer.
+- **Versement unique** : un virement réparti entre plusieurs dépenses crée plusieurs `expense_payments` de même `group_id`. La trésorerie et le rapprochement bancaire le voient comme une seule opération ; il s'annule en entier, depuis la commande.
+- **Échéancier** (`store_po_terms`, `scheduleOf`) : les versements soldent les échéances dans l'ordre ; une échéance est due à la commande, à la livraison complète ou à sa date.
+- **Délai par ligne** : le retard d'une commande se juge sur ses articles non reçus.
+- **Répartition des tailles** : possible jusqu'à la livraison, sans changer le nombre de pièces ni le montant de chaque modèle.
+- **Dotations** : sortie de stock au coût (`dotation`) ; retour `réutilisable` en stock, `hors d'usage` ou `perdu` seulement tracé. Aucun effet sur le résultat du Store. Droit `store.equip`.
+
+### Quatre espaces de stock (migration 015)
+
+| Espace (`store_variants.space`) | Dépense du club | Centre de coût (service) | Sorties |
+|---|---|---|---|
+| `premiere` Première équipe | Équipements et matériel sportif | Équipe première | Distributions, transferts |
+| `ecole` École de loisir | École – Matériel et équipements | École de loisirs | Distributions aux participants, transferts |
+| `jeunes` Catégories de jeunes | Équipements et matériel sportif | Formation | Distributions, transferts |
+| `store` Store des fans | Achats de marchandises (Store) | Store officiel | Ventes, transferts |
+
+- **Un produit, plusieurs espaces.** `store_products` garde une fiche et un identifiant uniques. Chaque taille / couleur a une ligne de stock par espace, avec ses mouvements, sa valeur, ses seuils et ses inventaires. Le stock du club est leur somme. L'espace d'une ligne ne change jamais (déclencheur).
+- **Transferts** (`store_transfers`, `store-transfers.ts`) : la demande ne bouge rien ; la validation crée une sortie et une entrée liées, de même quantité et de même valeur. La base refuse un transfert déséquilibré. Jamais de dépassement. Aucune écriture comptable : la dépense d'origine n'est comptée qu'une fois.
+- **Distributions** (`store_issues`) : un seul espace par distribution ; joueur, staff, équipe, catégorie ou participant de l'école ; accusé de réception avec signature facultative. Ni vente, ni recette, ni nouvelle dépense.
+- **École** : un article relié au catalogue (`school_items.variant_id`) a son stock dans le registre commun, lu par `school_item_stock()`. Une remise faite depuis le Store ou depuis l'École est la même opération (`chargeForIssue` applique la règle « une tenue par enfant »). Un article ancien se relie à sa première opération ou en un clic ; son stock entre par un mouvement d'ouverture.
+- **Vue par espace** : `store-spaces.ts` (`/api/store/spaces`). Attribuées = distribuées et non rendues + restantes. Les transferts sont exclus des entrées et sorties du club entier.
+- **Commandes annulées** (`store-orders-delete.ts`) : suppression réservée au statut « Annulée » et au droit `store.validate`, par la corbeille du club, restaurable par l'administrateur. Une réception, une facture ou une dépense liée bloque la suppression ; la commande s'archive (`archived_at`).
+- **Lignes de commande** : montant = quantité × prix − remise (`lineNet`). Des réceptions partielles successives retombent exactement sur le montant de la ligne.
+- **Renommage** : `store_product_names` garde les anciens noms et références, pris en compte par la recherche.
+
+### Tailles libres, anciennes commandes et stock initial (migration 016)
+
+- **Tailles** (`store-sizes.ts`) : liste du club, sans limite, classée par famille libre et ordonnée. `store_category_sizes` associe des tailles à une catégorie pour les proposer en premier ; ce n'est jamais une interdiction. Une taille est un identifiant : la renommer ou la désactiver ne touche aucun mouvement. Une taille utilisée ne se supprime pas.
+- **Anciennes commandes** (`store-history.ts`) : commandes fournisseurs ordinaires, `origin = 'historique'`, numérotées `CDH-…`, complétées par `store_po_history`. Brouillon → à valider → validée. `validateHistoric` déroule en une transaction, aux dates réelles : commande, réception des quantités reçues, facture, paiement. Un mois clôturé refuse l'ensemble.
+- **Stock initial** (`store-initial.ts`) : inventaire de nature `initial`, numéroté `STI-…`, avec une date de référence. Écart = compté − quantité connue du registre à cette date. Écart positif : mouvement `ouverture` ; négatif : `sortie_anterieure`, sans effet sur les pertes ni sur le résultat.
+- **Pas de double comptage du stock** : `countedSince` cherche un comptage validé à la date de réception ou après. S'il existe, la réception historique est enregistrée sans mouvement (`counted_ref`). L'ordre de saisie des anciennes commandes et du comptage n'a donc pas d'importance.
+- **Pas de double comptage des dépenses** : `finance` vaut `creer`, `existante` (rattachée à une dépense déjà saisie) ou `aucune`. Une dépense semblable (même tiers, même montant, 92 jours) est signalée avant toute création. Un paiement antérieur à l'ouverture du compte solde la dépense sans modifier la trésorerie.
+- **Import Excel** (`store-import.ts`) : modèle, lecture, contrôle refait à chaque consultation, puis création de brouillons seulement. Doublons : numéro d'origine, facture, ou contenu identique lorsque les références manquent.
+- **Correction** : annuler la réception ou la facture (contre-mouvement tracé), puis ressaisir. Aucun mouvement n'est modifié.
+
+### Store simplifié : l'interface courante
+
+- **Quatre rubriques** (`client/src/pages/store/simple/`) : tableau de bord, stock, approvisionnements, ventes. Les écrans précédents restent accessibles par « Réglages et outils avancés » (`OLD_TABS`), hors du menu.
+- **Serveur** : `store-simple.ts` et `/api/store/simple/*`. Aucune table nouvelle, aucun stock parallèle : cette couche enchaîne les fonctions du moteur dans une seule transaction. Un approvisionnement est un achat direct (`store_receptions`, `kind = 'achat_direct'`) créé et validé d'un coup.
+- **Validation par une seule personne** : la séparation des responsabilités (`separation_duties`) ne s'applique pas à cette couche (`solo`). Elle reste active dans les outils avancés. Les droits et le journal d'audit s'appliquent toujours.
+- **Corriger un approvisionnement** : seules les lignes changées produisent des mouvements (nouvelle entrée, puis reprise de l'ancienne) ; la facture et son paiement sont annulés puis recréés au nouveau montant. Un écart de prix ne porte que sur les unités encore en stock : le coût des ventes passées ne change pas.
+- **Corriger une vente** : annulation et nouvelle vente dans la même transaction, liées dans l'historique.
+- **Doublons** : nom de produit déjà pris, facture déjà enregistrée, approvisionnement identique le même jour (à confirmer), double clic (`client_ref`).

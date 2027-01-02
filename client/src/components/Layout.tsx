@@ -6,8 +6,9 @@ import { api } from '../lib/api';
 import { cx, Select } from './ui';
 import { monthLabel } from '../lib/format';
 import { standalone } from '../lib/standalone';
+import { STORE_TABS, storePath } from '../pages/store/tabs';
 
-interface Item { to: string; label: string; perm: string; icon: string; module?: string; end?: boolean; clubWide?: boolean }
+interface Item { to: string; label: string; perm: string; any?: string[]; icon: string; module?: string; end?: boolean; clubWide?: boolean }
 const NAV: { title: string; items: Item[] }[] = [
   { title: 'Pilotage', items: [
     { to: '/', label: 'Tableau de bord', perm: 'dashboard.read', icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z' },
@@ -24,6 +25,7 @@ const NAV: { title: string; items: Item[] }[] = [
     { to: '/contrats', label: 'Contrats et engagements', perm: 'contracts.read', icon: 'M8 4h8l3 3v13H5V4h3zm1 7h6m-6 4h6', clubWide: true },
     { to: '/import', label: 'Importation', perm: 'import.run', icon: 'M12 3v12m-4-4l4 4 4-4M4 19h16', clubWide: true },
   ] },
+  { title: 'Store', items: STORE_TABS.map((t) => ({ to: storePath(t.key), label: t.label, perm: 'store.read', any: t.any, icon: t.icon, end: !t.key })) },
   { title: 'Management des risques', items: [
     { to: '/risques/tableau-de-bord', label: 'Tableau de bord des risques', perm: 'risk.read', icon: 'M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4zm0 6v4m0 3h.01' },
     { to: '/risques/cartographie', label: 'Cartographie des risques', perm: 'risk.read', icon: 'M4 4h5v5H4V4zm6 0h5v5h-5V4zm6 0h4v5h-4V4zM4 10h5v5H4v-5zm6 0h5v5h-5v-5zm6 0h4v5h-4v-5zM4 16h5v4H4v-4zm6 0h5v4h-5v-4zm6 0h4v4h-4v-4z' },
@@ -60,7 +62,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const loc = useLocation(); const nav = useNavigate();
   useEffect(() => setOpen(false), [loc.pathname]);
-  const club = me!.club;
+  const club = me!.club; const inStore = /^\/store(\/|$)/.test(loc.pathname);
   const months = useMemo(() => {
     if (!season) return [];
     const out: string[] = []; let [y, m] = season.start_date.slice(0, 7).split('-').map(Number);
@@ -86,7 +88,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-3">
         {NAV.map((g) => {
-          const items = g.items.filter((i) => can(i.perm) && !(me?.restricted && i.clubWide) && (i.module === '__standalone' ? standalone.enabled : !i.module || club.modules?.[i.module] !== false));
+          const items = g.items.filter((i) => can(i.perm) && (!i.any || i.any.some(can)) && !(me?.restricted && i.clubWide) && (i.module === '__standalone' ? standalone.enabled : !i.module || club.modules?.[i.module] !== false));
           if (!items.length) return null;
           return (
             <div key={g.title} className="mb-4">
@@ -118,13 +120,14 @@ export function Layout({ children }: { children: ReactNode }) {
       {open && <div className="fixed inset-0 z-40 lg:hidden"><div className="absolute inset-0 bg-ink-900/40" onClick={() => setOpen(false)} /><aside className="absolute inset-y-0 left-0 w-64">{sidebar}</aside></div>}
       <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
         {club.is_demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-medium text-amber-900">Club de démonstration — toutes les données affichées sont fictives et séparées des données de production.</div>}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-stone-200 bg-white/95 px-3 py-2 backdrop-blur sm:px-6">
+        <header className={cx('sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-stone-200 bg-white/95 px-3 py-2 backdrop-blur sm:px-6', inStore && 'lg:hidden')}>
           <button className="rounded p-2 text-ink-600 hover:bg-stone-100 lg:hidden" onClick={() => setOpen(true)} aria-label="Ouvrir le menu">☰</button>
           <div className="flex min-w-0 items-center gap-2 lg:hidden">
             {logo && <img src={logo} alt={`Logo ${club.name}`} className="h-8 w-8 shrink-0 rounded-full object-cover" />}
             <span className="truncate text-sm font-semibold text-ink-900">{club.name}</span>
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          {/* le Store a ses propres filtres de période : la saison et le mois n'y ont pas d'effet */}
+          <div className={cx('ml-auto flex flex-wrap items-center gap-2', inStore && 'hidden')}>
             <label className="flex items-center gap-1.5 text-xs text-ink-500">Saison
               <Select className="h-8 w-28 py-1" value={seasonId ?? ''} onChange={(v) => setSeasonId(Number(v))} options={seasons.map((s) => ({ value: s.id, label: s.label }))} placeholder={seasons.length ? undefined : 'Aucune'} />
             </label>

@@ -55,7 +55,7 @@ describe('Logo du club', () => {
 describe('États PDF', () => {
   it('catalogue selon les droits : tout pour l’administrateur ; rien de club entier pour un compte limité', async () => {
     const all = (await A.admin.get('/api/etats')).body.map((e: any) => e.key);
-    expect(all).toEqual(ETATS.filter((e) => !e.school).map((e) => e.key));          // école non initialisée : états école masqués
+    expect(all).toEqual(ETATS.filter((e) => !e.school && !e.store).map((e) => e.key));   // école et Store non initialisés : leurs états sont masqués
     const lim = (await A.stag.get('/api/etats')).body.map((e: any) => e.key);
     expect(lim).toEqual(['recettes', 'depenses', 'creances', 'dettes', 'budget', 'resultat', 'matchs', 'joueurs']);
     for (const b of [{ etats: ['tresorerie'] }, { etats: ['audit'] }, { etats: ['recettes'], department_id: depA }]) { const x = await etat(A.stag, b); expect(x.status, JSON.stringify(b) + x.body.toString().slice(0, 200)).toBe(403); }
@@ -86,8 +86,9 @@ describe('États PDF', () => {
     expect(pdfText(r.body)).not.toContain('Contenu du document');
     expect((await A.admin.post('/api/etats/pdf').send({ season_id: season, from: '2026-12-31', to: '2026-01-01', etats: ['depenses'] })).status).toBe(400);
   });
-  it('tous les états produisent un PDF valide, y compris ceux de l’école une fois initialisée', async () => {
+  it('tous les états produisent un PDF valide, y compris ceux de l’école et du Store une fois initialisés', async () => {
     expect((await A.admin.post('/api/school/setup').send({ start_date: '2026-09-01' })).status).toBe(200);
+    expect((await A.admin.post('/api/store/setup').send({ start_date: '2026-09-01' })).status).toBe(201);
     const keys = (await A.admin.get('/api/etats')).body.map((e: any) => e.key);
     expect(keys).toEqual(ETATS.map((e) => e.key));
     const r = await etat(A.admin, { etats: keys });

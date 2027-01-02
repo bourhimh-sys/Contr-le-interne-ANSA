@@ -159,6 +159,29 @@ export async function billDue(c: Db, clubId: number, asOf = todayCasablanca()) {
 export const chargeBalanceSql = `(SELECT COALESCE(SUM(a.amount_cents),0) FROM school_payment_allocations a JOIN school_payments p ON p.id=a.payment_id WHERE a.charge_id=ch.id AND p.cancelled_at IS NULL)`;
 
 /** Numéro de reçu : PRÉFIXE-AAAA-00001, séquentiel par club et par année, jamais réutilisé (même après annulation). */
+/**
+ * Remise d'un article à un enfant : une tenue n'est remise qu'une fois par inscription (sauf seconde tenue explicite) et n'est jamais facturée
+ * deux fois — elle est rattachée à l'échéance « tenue » existante, sinon une seule échéance est créée. Renvoie l'échéance concernée.
+ */
+export async function chargeForIssue(c: Db, clubId: number, userId: number, it: { kind: string; sale_price_cents: number | null }, e: any, d: { move_date: string; second?: boolean; bill_second?: boolean }): Promise<number | null> {
+  if (it.kind !== 'tenue') return null; let chargeId: number | null = null;
+  const prev = (await c.query(`SELECT m.move_date FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id WHERE m.enrollment_id=$1 AND m.type='remise' AND i.kind='tenue'
+    AND NOT EXISTS (SELECT 1 FROM school_stock_moves r WHERE r.type='retour' AND r.enrollment_id=m.enrollment_id AND r.item_id=m.item_id AND r.id > m.id)`, [e.id])).rows[0];
+  if (prev && !d.second) throw new HttpError(409, `Une tenue a déjà été remise à ${e.child_name ?? 'cet enfant'} le ${String(prev.move_date).split('-').reverse().join('/')} pour cette saison. Cochez « seconde tenue » si c’est voulu.`, { code: 'deja_remise' });
+  const fee = (await c.query(`SELECT * FROM school_fee_types WHERE club_id=$1 AND code='tenue'`, [clubId])).rows[0];
+  if (fee) {
+    const existing = (await c.query('SELECT id, status FROM school_charges WHERE enrollment_id=$1 AND fee_type_id=$2 AND status<>$3 ORDER BY id LIMIT 1', [e.id, fee.id, 'annulee'])).rows[0];
+    const create = async (label: string) => (await createCharge(c, clubId, userId, e, { fee, label, period_start: d.move_date, period_end: null, due_date: d.move_date, amount_cents: it.sale_price_cents ?? fee.amount_cents }))?.id ?? null;
+    if (!prev && existing) {                       // première tenue : l'échéance existe déjà ; remise = facturation (jamais un nouvel encaissement)
+      chargeId = existing.id;
+      if (existing.status === 'prevue') { await c.query(`UPDATE school_charges SET status='facturee' WHERE id=$1`, [existing.id]); await syncRevenue(c, existing.id); }
+    } else if (!prev) chargeId = await create(fee.label);
+    else if (d.bill_second) chargeId = await create(`${fee.label} (seconde tenue)`);
+    await billDue(c, clubId);
+  }
+  return chargeId;
+}
+
 export async function nextReceiptNo(c: Db, clubId: number, prefix: string, date: string) {
   const y = date.slice(0, 4); const p = `${prefix}-${y}-`;
   const last = await one(c, `SELECT receipt_no FROM school_payments WHERE club_id=$1 AND receipt_no LIKE $2 ORDER BY receipt_no DESC LIMIT 1`, [clubId, p + '%']);

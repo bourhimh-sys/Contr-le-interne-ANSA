@@ -12,7 +12,7 @@ export function LoginExtra() {
   return (
     <div className="mt-5 border-t border-stone-200 pt-4 text-xs text-ink-600">
       {hasDemo ? (
-        <p>Club de démonstration disponible : <b>finance@demo.club</b> (ou admin@, president@, dg@, sport@, formation@, administratif@, auditeur@demo.club), mot de passe <b>Demo2026club</b>.</p>
+        <p>Club de démonstration disponible : <b>finance@demo.club</b> (ou admin@, president@, dg@, sport@, formation@, administratif@, auditeur@, responsable_store@, magasinier@, vendeur@demo.club), mot de passe <b>Demo2026club</b>.</p>
       ) : (
         <>
           <p className="mb-2">Pour découvrir l'application, chargez un club de démonstration entièrement fictif (séparé de vos données, supprimable à tout moment).</p>

@@ -1,4 +1,5 @@
 // Moteur d'alertes paramétrable. Seuils définis par le club ; une valeur manquante ne déclenche jamais d'alerte.
+import { refreshStoreAlerts } from './store-alerts.js';
 import { q, one } from '../db/index.js';
 import { kpiF1, kpiBoard, budgetVsActual } from './kpi.js';
 import { addDays, monthStart, monthEnd } from './kpi-core.js';
@@ -132,5 +133,8 @@ export async function runAlerts(clubId: number, userId: number | null, today: st
   }
   // Indicateurs clés de risque : valeurs automatiques du mois et alertes de dépassement de seuil (identifiées « KRI »)
   const kri = await refreshKris(clubId, userId, today).catch(() => null);
+  // Alertes du Store (seuils, ruptures, stock négatif, écarts d'inventaire, livraisons en retard), si le Store est initialisé
+  const shop = await refreshStoreAlerts(clubId, userId, today).catch((e) => { console.error('Alertes du Store non actualisées :', e?.message ?? e); return null; });
+  created += shop?.created ?? 0; resolved += shop?.resolved ?? 0;
   return { rules: rules.length, created, resolved, kri_alerts: kri?.alerts ?? 0 };
 }

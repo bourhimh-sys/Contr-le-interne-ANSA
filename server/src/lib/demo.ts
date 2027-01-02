@@ -6,6 +6,7 @@
 import { pool } from '../db/index.js';
 import { createClubWithAdmin } from './club.js';
 import { hashPassword } from './http.js';
+import { seedDemoStore } from './demo-store.js';
 
 export const DEMO_NAME = 'FC Démonstration (données fictives)';
 
@@ -202,6 +203,14 @@ export async function seedDemo(DEMO_PASSWORD = 'Demo2026club', reset = false): P
   await rule('action_retard', 'Action du comité en retard', { d: 0, p: 'moyenne', u: users.dg });
   await rule('rapport_retard', 'Rapport mensuel en retard (J+10)', { d: 10, p: 'basse', u: users.dg });
   await rule('ecart_prevision', "Écart défavorable > 15 points sur l'exécution des recettes", { kpi: 'F2', t: 15, p: 'haute' });
+
+  // ---------------------------------------------------------------- Store officiel (fictif), si le schéma contient ce module
+  if ((await ONE(`SELECT to_regclass('store_settings') t`)).t) {
+    const team: Record<string, { id: number; role: string; name: string }> = {};
+    for (const role of ['admin', 'president', 'finance']) team[role] = { ...(await ONE('SELECT id, role, full_name "name" FROM users WHERE id=$1', [users[role]])) } as any;
+    for (const [role, name] of [['responsable_store', 'Responsable Store Démo'], ['magasinier', 'Magasinier Démo'], ['vendeur', 'Vendeur Démo']]) team[role] = { id: (await ONE('INSERT INTO users(club_id,email,full_name,role,password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING id', [C, `${role}@demo.club`, name, role, pw])).id, role, name };
+    await seedDemoStore(C, { bank }, team, rnd);
+  }
 
   await Q(`INSERT INTO audit_log(club_id,user_label,action,entity,reason) VALUES ($1,'script','seed','clubs','Création du jeu de démonstration fictif')`, [C]);
 

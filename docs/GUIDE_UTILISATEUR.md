@@ -285,3 +285,145 @@ Rubrique **Management des risques** du menu (8 écrans). Démarche inspirée de 
 **Rapports.** Onglet Rapports et historiques : rapport mensuel, trimestriel, annuel (PDF), cartographie complète, registre détaillé, actions correctives, incidents, risques financiers, export Excel complet ; historique de toutes les modifications (utilisateur, date et heure, ancienne et nouvelle valeur). Les mêmes états sont dans Pilotage > États PDF.
 
 **Droits.** Consultation (risk.read), saisie (risk.write), validation (risk.validate : alertes, archivage, clôture, suppression). Par défaut : président et directeur général ont les trois ; responsables financier, sportif, formation et secrétariat consultent et saisissent ; l'auditeur consulte ; les stagiaires n'y ont pas accès sauf droit ajouté. Paramètres (seuils, catégories, KRI) : administrateur. Un compte limité à des départements ne voit que les risques et incidents de ses départements, pas les KRI ni les alertes (qui portent sur tout le club).
+
+## Store
+
+Le Store tient en quatre rubriques. Le principe : **approvisionnement → entrée en stock → vente → sortie du stock**. Les quantités se mettent à jour toutes seules.
+
+Première utilisation : l'administrateur ouvre **Store** et clique sur **Mettre en service**.
+
+### Tableau de bord
+
+Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un mois ou « Toute l'année ». Deux boutons mènent directement à la vente et à l'approvisionnement.
+
+### Stock
+
+- **Nouveau produit** : nom, catégorie, espace, prix. Écrivez librement les tailles et les couleurs, séparées par des virgules. Chaque taille et chaque couleur a son propre stock.
+- **Rechercher** par nom, taille ou couleur ; filtrer par catégorie ou par espace.
+- Cliquez sur un produit pour le modifier, lui ajouter une taille ou une photo, et voir ses derniers mouvements.
+- **Ajuster** : saisissez la quantité réelle et le motif. L'écart est enregistré comme un mouvement.
+- **Distribuer des équipements** : sortie vers un joueur, une équipe ou le staff. Ce n'est jamais une vente.
+
+### Approvisionnements
+
+**Nouvel approvisionnement** : date, espace, produits, quantités, prix d'achat, puis **Valider**. Le stock augmente et la dépense est enregistrée dans les finances du club. Le fournisseur et la facture sont facultatifs.
+
+Pour corriger : ouvrez l'opération, **Modifier**, indiquez le motif. Le stock et la dépense suivent, l'ancienne version reste visible. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
+
+### Ventes
+
+Cherchez le produit, réglez la quantité, **Valider la vente**. Le prix s'affiche seul ; seul le responsable du Store peut le changer. Une quantité supérieure au stock est refusée. L'historique est en dessous, avec le ticket à imprimer, la correction et la suppression motivées.
+
+### Réglages et outils avancés
+
+Lien en bas du tableau de bord, réservé à l'encadrement : modes de paiement, inventaires, retours, anciennes commandes, rapports… Ces écrans, décrits ci-dessous, utilisent le même stock. Ils ne sont pas nécessaires au quotidien.
+
+## Store : outils avancés
+
+Rubrique **Store & gestion du stock** du menu. Chacun ne voit que les écrans de son profil.
+
+### Mise en service (administrateur, une seule fois)
+
+1. Ouvrez la rubrique et cliquez sur **Mettre en service** : catégories, tailles, modes de paiement et caisse du Store sont créés. Aucun produit ni chiffre n'est inventé.
+2. Dans **Paramètres du Store**, choisissez la méthode de valorisation (coût moyen pondéré ou FIFO), la remise maximale d'un vendeur, le message du ticket, et le compte crédité par chaque mode de paiement.
+3. Dans **Utilisateurs**, créez les comptes avec les profils Responsable du Store, Magasinier et Vendeur.
+4. Saisissez les fournisseurs, puis les produits avec leurs tailles et couleurs.
+5. **Stock de départ** : lancez un inventaire (nature « ouverture », proposée d'office la première fois), saisissez les quantités comptées et validez-le. Les quantités entrent au prix d'achat de la fiche.
+
+### Vendre
+
+**Ventes > Nouvelle vente** : touchez un produit puis sa taille, ou scannez le code-barres. Ajoutez au besoin une remise, un client, plusieurs modes de paiement ou un avoir. La somme remise par le client donne la monnaie à rendre.
+**Valider la vente** sort les articles du stock, enregistre la recette du club et propose le ticket PDF. Le nom du client est facultatif, sauf pour une vente à crédit.
+
+- Quantité supérieure au stock : refusée. Un réglage des **Paramètres du Store**, désactivé au départ, permet à l'administrateur de faire une exception justifiée.
+- Remise au-delà du plafond et vente à crédit : réservées au responsable du Store.
+- Annulation : depuis le **Journal des ventes**, avec un motif, par une autre personne que le vendeur.
+
+### Commandes clients
+
+Une commande **confirmée** réserve le stock sans le sortir. **Remettre au client** la transforme en vente.
+
+### Acheter
+
+1. **Achats et fournisseurs > Nouvelle commande** : **+ Ajouter un article** pour chaque ligne (produit, taille, couleur, espace, quantité, prix, remise), ou la vue **Grille de tailles** pour saisir un modèle entier. Joignez le devis si besoin, puis **Demander la validation**. L'onglet **À réapprovisionner** du stock prépare la commande avec les quantités conseillées.
+2. Une autre personne habilitée (président, directeur, responsable du Store) **valide**. Une fois la commande passée au fournisseur, la dépense est engagée dans les finances.
+3. Le magasinier **réceptionne** : quantités acceptées et refusées, en une ou plusieurs fois. Le stock n'augmente qu'à la **validation** de la réception.
+4. Enregistrez la facture ; le responsable financier enregistre les paiements.
+
+Pour un achat immédiat sans commande, utilisez **Achat direct**.
+
+Une même commande peut servir les quatre espaces : chaque ligne indique le sien. Pour saisir le bon d'un équipementier :
+
+- **Produits** : créez-les une fois dans le catalogue, avec leur **espace principal**. Les tailles 3XL et 6 à 18 ans s'ajoutent en un clic dans **Paramètres du Store**.
+- **Prix et TVA** : choisissez « Prix hors taxes, TVA 20 % » pour saisir les prix du bon. Le total TTC est calculé.
+- **Délai** : indiquez-le sur la ligne s'il diffère de celui de la commande.
+- **Offert** : cochez la case pour les articles gratuits. Ils entrent en stock sans coût.
+- **Échéancier** : « 50 % à la commande, 50 % à la livraison » se choisit en un clic. Le tableau de bord signale les versements à faire.
+- **Tailles à préciser** : commandez le total dans une taille, puis utilisez **Répartir les tailles** sur la commande. Le montant ne change pas.
+- **Enregistrer un versement** : un seul paiement, réparti automatiquement entre les dépenses du Store, des équipes et de l'école.
+
+**Supprimer une commande annulée** : lien **Supprimer** dans la liste. Une commande liée à du stock ou à une dépense ne se supprime pas ; l'application propose de l'archiver. L'administrateur peut restaurer une commande supprimée depuis la **Corbeille**.
+
+### Gérer les tailles
+
+**Gestion des tailles** : ajoutez une ou plusieurs tailles séparées par des virgules, ou une série courante (adulte, enfant, chaussures). Les flèches changent l'ordre. **Choisir**, sous « Tailles proposées par catégorie », limite la liste proposée pour une catégorie ; les autres tailles restent accessibles. Une taille déjà utilisée se désactive, elle ne se supprime pas.
+
+### Reprendre les anciennes commandes
+
+Dans **Historique et stock initial** :
+
+1. **Importer une ancienne commande** : saisissez ce que dit le document et laissez le reste vide. Chaque ligne a son espace, sa quantité commandée et sa quantité reçue.
+2. Ou **Import Excel** : téléchargez le modèle, remplissez-le, envoyez-le. L'aperçu indique les lignes à corriger, les doublons et ce qui serait créé. Rien n'est enregistré avant votre confirmation, qui crée des brouillons.
+3. **Demander la validation**, puis une autre personne **valide**. C'est à ce moment que les quantités reçues entrent en stock et que l'achat entre dans les dépenses.
+
+**Dépense du club** : si l'achat figure déjà dans Dépenses et dettes, choisissez « Déjà enregistrée » et sélectionnez-la. S'il relève d'une période que l'application ne suit pas, choisissez « Hors comptabilité suivie ici ».
+
+**Corriger une commande validée** : annulez la réception ou la facture avec un motif, puis ressaisissez-la.
+
+### Enregistrer le stock initial
+
+**Historique et stock initial > Stock initial** : indiquez la date du comptage et la quantité présente de chaque article. L'application affiche ce qu'elle connaît (anciennes commandes, autres entrées, sorties) et l'écart. Après validation, le stock est égal au comptage : les pièces reçues mais plus présentes deviennent des « sorties antérieures non détaillées ».
+
+Vous pouvez saisir les anciennes commandes avant ou après le comptage : elles ne sont jamais ajoutées deux fois. Ensuite, un article se corrige par un **inventaire physique**.
+
+### Les quatre espaces de stock
+
+Le stock est séparé en quatre espaces : **Première équipe**, **École de loisir**, **Catégories de jeunes** et **Store des fans**. Un même produit peut être présent dans plusieurs espaces, avec une quantité propre à chacun.
+
+- **Espaces de stock** : vue de tout le club, puis un tableau de bord par espace (stock, entrées, sorties, ruptures, distributions ou ventes) et les centres de coût.
+- **Transferts** : choisissez l'espace d'origine, l'espace d'arrivée, les articles et le motif. Le stock ne bouge qu'à la validation par une autre personne. Le total du club ne change pas.
+- **Catégories de jeunes** : U14, U16 et U18 sont créées. Ajoutez-en d'autres depuis l'espace « Catégories de jeunes ».
+- **École** : si des articles ont été créés auparavant dans le module École, l'espace « École de loisir » propose de les relier avec leur stock.
+
+### Distribuer les équipements
+
+- **Nouvelle distribution** : choisissez l'espace, puis un joueur, un membre du staff, une équipe, une catégorie ou un participant de l'école.
+- **Distribuer à un groupe** : choisissez les articles, puis la taille de chacun. La taille déjà portée est proposée.
+- **Confirmer la réception** : nom de la personne, signature au doigt ou photo du bon signé.
+- **Qui a quoi** : ce que chacun détient. Cliquez sur un nom pour voir tout son historique.
+- **Restitution ou perte** : un article réutilisable revient en stock dans son espace. Un article hors d'usage ou perdu reste inscrit au nom du bénéficiaire.
+
+Une distribution est une sortie de stock, jamais une vente. Elle ne crée pas de nouvelle dépense : l'achat est déjà compté.
+
+### Modifier un produit
+
+**Modifier**, dans le catalogue ou sur la fiche, change le nom, la référence, les prix, le seuil, la couleur ou la photo. Le produit garde son historique et reste retrouvable par son ancien nom. La taille d'un article déjà utilisé ne change pas : créez une variante dans la bonne taille.
+
+### Retours, échanges, avoirs
+
+Partez de la vente : **Retour ou échange**. Indiquez la quantité, l'état du produit et la solution (remboursement, échange ou avoir). Seul un article **neuf et revendable** revient en stock.
+Un article **en attente de contrôle** n'y revient qu'après décision. Un avoir se règle sur une prochaine vente ou se rembourse.
+
+### Mouvements et inventaires
+
+- **Entrées et sorties** : chaque changement de quantité y figure, avec son auteur et sa pièce. Pertes, dons, échantillons et produits défectueux s'y déclarent avec un motif. Une quantité ne se corrige jamais directement sur la fiche.
+- **Inventaires** : ouvrez un comptage, saisissez les quantités, justifiez chaque écart et transmettez. Le stock n'est corrigé qu'à la validation par une autre personne. Les ventes faites pendant le comptage sont prises en compte.
+
+### Suivre la rentabilité
+
+- **Tableau de bord du Store** : chiffres de la période, alertes et tâches à traiter, avec filtres par période, produit, catégorie et vendeur.
+- **Analyse et rentabilité** : du chiffre d'affaires au résultat réel. La marge brute n'est pas le bénéfice : saisissez loyer, personnel ou publicité du Store dans **Dépenses et dettes**, département « Store officiel ».
+- **Rapprochement financier** : vérifie que ventes, encaissements, achats et stock concordent avec la comptabilité du club.
+- **Rapports** : 11 rapports en PDF et Excel, et le journal d'audit du Store (ancienne et nouvelle valeur).
+
+Dans Finances, les opérations du Store portent une référence « STO-… ». Elles se modifient uniquement depuis le Store : **ne les saisissez pas une seconde fois**.

@@ -30,6 +30,17 @@ function RiskWidget() {
   );
 }
 
+// Synthèse du Store officiel : mêmes chiffres que son tableau de bord, visible seulement s'il est en service
+function StoreWidget() {
+  const d = useLoad(() => api.get('/store/summary'), []); const s = d.data; if (!s?.initialized) return null;
+  const cells: [string, string, string][] = [['Chiffre d’affaires net du mois', mad(s.net), `${num(s.count, 0)} vente(s)`], ['Marge brute du mois', s.on_sales_pct == null ? 'Non calculable' : mad(s.margin_cents), s.on_sales_pct == null ? 'aucune vente' : `${num(s.on_sales_pct, 1)} % du chiffre d’affaires`], ['Valeur du stock', mad(s.stock_value_cents), `${num(s.stock_units, 0)} unité(s), au coût`], ['À réapprovisionner', num(s.to_replenish, 0), 'article(s) au seuil ou épuisé(s)']];
+  return (
+    <Card className="mt-4" title={s.store_name} actions={<Link to="/store" className="text-xs text-brand-700 underline">Ouvrir le Store</Link>}>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cells.map(([l, v, h]) => <div key={l}><div className="text-xs text-ink-500">{l}</div><div className="text-lg font-semibold text-ink-900">{v}</div><div className="text-[11px] text-ink-500">{h}</div></div>)}</div>
+    </Card>
+  );
+}
+
 const C = { rec: '#2f7a55', dep: '#b4553a', bud: '#9aa5a0', line: '#1a4f36', grid: '#ece9e4' };
 const kfmt = (v: number) => (Math.abs(v) >= 1e6 ? `${num(v / 1e6, 1)} M` : Math.abs(v) >= 1e3 ? `${num(v / 1e3, 0)} k` : num(v, 0));
 const tt = (v: any) => (v == null ? 'Données manquantes' : `${num(v, 0)} MAD`);
@@ -68,6 +79,7 @@ export default function Dashboard() {
           sub={sp ? `${sp.matchs} m. · ${sp.victoires}V ${sp.nuls}N ${sp.defaites}D · ${sp.points} pts` : undefined} />
         <KpiCard title="Alertes à traiter" value={String(data.alert_count)} to="/alertes" sub={`${data.alerts.filter((a: any) => a.priority === 'haute').length} de priorité haute`} tone={data.alert_count ? 'bad' : null} />
       </div>
+      {can('store.finance.read') && <StoreWidget />}
       {can('risk.write') || can('risk.read') ? <RiskWidget /> : null}
       {incomplete > 0 && <p className="mt-2 text-xs text-ink-500">* Mois dont la saisie n'est pas déclarée complète : valeurs provisoires.</p>}
 

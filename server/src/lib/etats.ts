@@ -10,6 +10,7 @@ import { REV_SELECT, withRevStatus, EXP_SELECT, withExpStatus } from '../routes/
 import { schoolDashboard } from '../routes/school.js';
 import { chargeBalanceSql, DOC_TYPES } from './school.js';
 import { madPdf as mad, numPdf as num, dfrPdf as dfr, type Pdf } from './pdf.js';
+import { renderSections, buildReport, STORE_REPORTS } from './store-reports.js';
 import { loadRisks, riskSettings, kriBoard, levelOf, score, STATUSES as RSTATUS, STRATEGIES, LEVELS, SEVERITIES, KRI_STATUS, PROBABILITY, IMPACT } from './risks.js';
 
 export interface EtatParams {
@@ -18,7 +19,7 @@ export interface EtatParams {
   departmentId: number | null; departmentName: string | null; teamId: number | null; youthCategoryId: number | null;
   scope: DeptScope | null;
 }
-interface Etat { key: string; group: string; label: string; description: string; perms: string[]; clubWide?: boolean; school?: boolean; render: (pdf: Pdf, p: EtatParams) => Promise<void> }
+interface Etat { key: string; group: string; label: string; description: string; perms: string[]; clubWide?: boolean; school?: boolean; store?: boolean; render: (pdf: Pdf, p: EtatParams) => Promise<void> }
 
 const S: Record<string, string> = {
   prevue: 'Prévue', due: 'Due', partiellement_encaissee: 'Part. encaissée', encaissee: 'Encaissée', en_retard: 'En retard', annulee: 'Annulée',
@@ -372,9 +373,10 @@ export const ETATS: Etat[] = [
     key: 'ecole_stock', group: 'École de loisirs', label: 'Stock d’équipements', perms: ['school.stock', 'school.finance.read'], school: true,
     description: 'Stock par article à la date de fin, valeur, ruptures, et mouvements de la période.',
     async render(pdf, p) {
-      const items = await q<any>(`SELECT i.*, COALESCE((SELECT SUM(m.quantity) FROM school_stock_moves m WHERE m.item_id=i.id AND m.move_date<=$2),0)::int stock FROM school_items i WHERE i.club_id=$1 ORDER BY i.designation, i.size`, [p.clubId, p.to]);
+      const items = await q<any>(`SELECT i.*, school_item_stock(i.id, $2::date) stock FROM school_items i WHERE i.club_id=$1 ORDER BY i.designation, i.size`, [p.clubId, p.to]);
       const moves = await q<any>(`SELECT m.move_date, m.type, m.quantity, i.designation, i.size, k.last_name, k.first_name FROM school_stock_moves m JOIN school_items i ON i.id=m.item_id
-        LEFT JOIN school_enrollments e ON e.id=m.enrollment_id LEFT JOIN school_children k ON k.id=e.child_id WHERE m.club_id=$1 AND m.move_date BETWEEN $2 AND $3 ORDER BY m.move_date, m.id`, [p.clubId, p.from, p.to]);
+        LEFT JOIN school_enrollments e ON e.id=m.enrollment_id LEFT JOIN school_children k ON k.id=e.child_id WHERE m.club_id=$1 AND m.move_date BETWEEN $2 AND $3
+        UNION ALL SELECT r.move_date, CASE WHEN r.type IN ('reception','achat') THEN 'achat' ELSE 'ajustement' END, r.qty, i.designation, i.size, NULL, NULL FROM store_moves r JOIN school_items i ON i.variant_id=r.variant_id WHERE r.club_id=$1 AND r.move_date BETWEEN $2 AND $3 AND r.type NOT IN ('dotation','retour_dotation') AND NOT EXISTS (SELECT 1 FROM school_stock_moves y WHERE y.move_id=r.id) ORDER BY 1`, [p.clubId, p.from, p.to]);
       pdf.title('École de loisirs : stock d’équipements', `Stock au ${dfr(p.to)} · mouvements du ${dfr(p.from)} au ${dfr(p.to)}`);
       pdf.table([{ h: 'Réf.', w: 0.8 }, { h: 'Article', w: 2 }, { h: 'Taille', w: 0.7 }, { h: 'Stock', w: 0.6, align: 'right' }, { h: 'Seuil', w: 0.5, align: 'right' }, { h: 'Coût unit.', w: 0.9, align: 'right' }, { h: 'Valeur', w: 1, align: 'right' }, { h: 'Fournisseur', w: 1.2 }],
         items.map((i) => [i.reference, i.designation, i.size, i.stock <= 0 ? `${i.stock} (rupture)` : i.stock <= i.min_quantity ? `${i.stock} (seuil)` : i.stock, i.min_quantity, mad(i.unit_cost_cents), mad(Math.max(0, i.stock) * Number(i.unit_cost_cents ?? 0)), i.supplier]),
@@ -385,6 +387,15 @@ export const ETATS: Etat[] = [
         moves.map((m) => [dfr(m.move_date), T[m.type] ?? m.type, `${m.designation}${m.size ? ` (${m.size})` : ''}`, m.quantity, m.last_name ? `${m.last_name} ${m.first_name}` : '—']), { empty: 'Aucun mouvement sur la période.' });
     },
   },
+  // ------------------------------------------------------------ Store officiel : les rapports du module, à la période choisie
+  ...STORE_REPORTS.map((r): Etat => ({
+    key: `store_${r.key}`, group: 'Store officiel', label: r.label, description: r.description, perms: r.perms, store: true,
+    async render(pdf, p) {
+      const st = (await one<any>('SELECT near_min_pct, valuation FROM store_settings WHERE club_id=$1', [p.clubId]))!; const today = todayCasablanca();
+      const rep = await buildReport(r.key, { clubId: p.clubId, from: p.from, to: p.to, filter: { clubId: p.clubId, from: p.from, to: p.to }, filterLabel: '', near: st.near_min_pct, valuation: st.valuation, money: userCan(p.req, 'store.finance.read') || userCan(p.req, 'store.purchase'), asOf: r.key === 'stock' && p.to < today ? p.to : null });
+      pdf.title(`Store : ${r.label.toLowerCase()}`, rep.subtitle); renderSections(pdf, rep);
+    },
+  })),
   // ------------------------------------------------------------ Management des risques
   {
     key: 'risques_rapport', group: 'Management des risques', label: 'Rapport de management des risques', perms: ['risk.read'],
@@ -595,9 +606,11 @@ function riskFiche(pdf: Pdf, r: any) {
 export async function availableEtats(req: Request) {
   const scope = await scopeOf(req);
   const school = await one<any>('SELECT department_id FROM school_settings WHERE club_id=$1', [req.user!.club_id]);
+  const shop = await one<any>('SELECT department_id FROM store_settings WHERE club_id=$1', [req.user!.club_id]);
   return ETATS.filter((e) => {
     if (!e.perms.some((p) => userCan(req, p as any))) return false;
     if (e.clubWide && scope) return false;
+    if (e.store && (!shop || (scope && !scope.deps.includes(shop.department_id)))) return false;
     if (e.school && (!school || (scope && !scope.deps.includes(school.department_id)))) return false;
     return true;
   });
