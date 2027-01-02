@@ -8,6 +8,7 @@ import { once } from '../lib/store.js';
 import { periodOf } from '../lib/store-stats.js';
 import * as M from '../lib/store-simple.js';
 import { cancelIssue, issueDetail, issueFixable } from '../lib/store-equipment.js';
+import { purge } from '../lib/store-purge.js';
 import { journal } from '../lib/store-history.js';
 import { poDetail, saleDetail } from '../lib/store-views.js';
 
@@ -41,6 +42,9 @@ export function storeSimpleRoutes(r: Router) {
   r.put('/store/simple/supplies/:id', requirePerm('store.purchase'), action(supply.extend({ reason: zReason }), async (x, d, req) => { await M.updateSupply(x, req.params.id, d as any); return M.supplyDetail(x.c, x.clubId, req.params.id); }, { stock: true }));
   r.get('/store/simple/supplies/:id/impact', requirePerm('store.purchase'), action(null, async (x, _d, req) => M.supplyImpact(x, req.params.id)));
   r.post('/store/simple/supplies/:id/cancel', requirePerm('store.purchase'), action(withReason, async (x, d, req) => { await M.cancelSupply(x, req.params.id, d.reason); return M.supplyDetail(x.c, x.clubId, req.params.id); }, { stock: true }));
+
+  /** Effacement définitif d'opérations déjà supprimées ; sans liste : toutes celles qui peuvent l'être. */
+  r.post('/store/simple/purge', requirePerm('settings.manage'), action(z.object({ kind: z.enum(['supplies', 'bons']), ids: opt(z.array(zId).min(1).max(500)) }), (x, d) => purge(x, d.kind, d.ids)));
 
   // ------------------------------------------------------------ Bons de commande (liste, versements et annulation : routes des commandes fournisseurs)
   const bon = z.object({ date: zDate, expected_date: opt(zDate), supplier: zText(150).min(2, 'Indiquez le fournisseur'), notes: opt(zText(1000)), vat_rate: z.number().min(0).max(100), terms: opt(z.array(z.object({ label: zText(80).min(2), percent: z.number().positive().max(100), due_on: z.enum(['commande', 'livraison', 'date']), due_date: opt(zDate) })).max(12)), account_id: opt(zId), delivered: z.boolean().optional(), confirm: z.boolean().optional(), client_ref: zRef,

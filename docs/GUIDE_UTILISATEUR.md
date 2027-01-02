@@ -324,6 +324,8 @@ Les indicateurs essentiels et les produits à réapprovisionner. Choisissez un m
 
 Pour corriger : ouvrez l'opération, **Corriger**, indiquez le motif. Le numéro reste le même, le stock et la dépense suivent, l'avant et l'après restent visibles. **Supprimer** montre d'abord les conséquences ; c'est refusé si des articles sont déjà sortis.
 
+**Effacer définitivement** (administrateur) : ouvrez une opération déjà supprimée, ou utilisez **Effacer définitivement les supprimés** au-dessus de la liste. L'opération disparaît aussi des dépenses et du registre de stock. C'est irréversible ; seul le journal d'audit en garde la trace. Le stock actuel et les comptes ne changent pas. Si l'article a servi entre-temps, ses anciens mouvements peuvent rester au registre. La même action existe pour les bons de commande annulés.
+
 ### Bons de commande
 
 **Approvisionnements > Nouveau bon de commande** reprend le tableau du fournisseur : une ligne par article et couleur, les tailles en colonnes, prix hors taxes, échéancier.
