@@ -148,3 +148,22 @@ describe('Suppression des utilisateurs', () => {
     expect((await A.sf.delete(`/api/users/${me}`).send({})).status).toBe(403);
   });
 });
+
+describe('Pièces jointes : l’administrateur ouvre tout, les autres selon leurs droits', () => {
+  const open = async (who: string, id: number) => (await A[who].get(`/api/attachments/${id}`)).status; const put = async (who: string, name: string) => (await A[who].post('/api/attachments').attach('file', Buffer.from('%PDF-1.4 test'), { filename: name, contentType: 'application/pdf' })).body.id as number;
+  const expense = (who: string, d: string, attachment_id: number) => A[who].post('/api/expenses').send({ category_id: cat['depense:DEP'], department_id: dep[d], commitment_date: '2026-10-03', committed_cents: 100, attachment_id });
+  beforeAll(async () => { await user('fin@d.test', 'finance'); await user('sec@d.test', 'administratif'); await user('stg@d.test', 'stagiaire'); await user('spo@d.test', 'sport'); await user('depf@d.test', 'finance', { department_ids: [dep['Formation']] }); for (const k of ['fin', 'sec', 'stg', 'spo', 'depf']) A[k] = await login(`${k}@d.test`); });
+  it('dépense : finances seulement, et dans le département de la personne', async () => {
+    const a = await put('fin', 'facture.pdf'); expect([await open('fin', a), await open('sec', a), await open('admin', a)]).toEqual([200, 403, 200]);   // pas encore rattachée : son auteur et l'administrateur
+    expect((await expense('fin', 'Équipe première', a)).status).toBe(201); expect(await Promise.all(['admin', 'fin', 'sec', 'stg', 'spo', 'depf'].map((w) => open(w, a)))).toEqual([200, 200, 200, 403, 403, 403]);
+    const b = await put('fin', 'formation.pdf'); expect((await expense('fin', 'Formation', b)).status).toBe(201); expect(await open('depf', b)).toBe(200);
+  });
+  it('contrat et feuille de match : chacun selon son module', async () => {
+    const c = await put('sec', 'contrat.pdf'); expect((await A.sec.post('/api/contracts').send({ type: 'joueur', title: 'Contrat test', direction: 'depense', start_date: '2026-10-01', total_cents: 100, attachment_id: c })).status).toBe(201); expect(await Promise.all(['admin', 'sec', 'spo', 'stg', 'depf'].map((w) => open(w, c)))).toEqual([200, 200, 200, 403, 403]);
+    const m = await put('fin', 'feuille.pdf'); await q('UPDATE matches SET attachment_id=$1 WHERE competition_id=$2', [m, compFirst]); expect(await open('stg', m)).toBe(200); expect(await open('depf', m)).toBe(403);
+  });
+  it('pièce confidentielle : jamais par cette adresse, même rattachée ailleurs', async () => {
+    const s = await put('fin', 'proces-verbal.pdf'); const d = (await q<any>(`SELECT column_name FROM information_schema.columns WHERE table_name='meeting_documents' AND is_nullable='NO' AND column_default IS NULL`)).map((x) => x.column_name); const v: Record<string, any> = { club_id: 1, title: 'PV', filename: 'pv.pdf', mime: 'application/pdf', file_sha256: 'x', method: 'texte', attachment_id: s, size: 1 }; const keys = [...new Set([...d, 'attachment_id'])];
+    await q(`INSERT INTO meeting_documents(${keys.join(',')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(',')})`, keys.map((k) => v[k] ?? 'x')); expect(await open('fin', s)).toBe(403); expect((await expense('fin', 'Formation', s)).status).toBe(201); expect(await open('fin', s)).toBe(403); expect(await open('admin', s)).toBe(200);
+  });
+});

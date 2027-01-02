@@ -180,6 +180,8 @@ Toute saisie peut être supprimée : un lien **Supprimer** figure sur chaque lig
 
 ## Utilisateurs, stagiaires et accès par département
 
+**Règle.** L'administrateur a accès à tout. Il décide de l'accès des autres : rôle, droits cochés un par un, départements et date de fin. Une pièce jointe ne s'ouvre que si la personne a accès à l'opération qui la porte.
+
 Menu **Administration > Utilisateurs** (administrateur). Pour chaque personne :
 
 - **Rôle** : il donne des droits standard. Le rôle **Stagiaire** permet de consulter le tableau de bord, les indicateurs, le sport, la formation, la gouvernance, les rapports et les archives internes. Il ne donne accès ni aux finances, ni aux données médicales, ni aux documents confidentiels, et ne permet aucune modification.

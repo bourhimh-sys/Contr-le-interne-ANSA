@@ -1,3 +1,4 @@
+import { canOpenAttachment } from '../lib/attachment-access.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
@@ -261,10 +262,11 @@ core.post('/attachments', requirePerm('dashboard.read'), upload.single('file'), 
   await audit(req, 'create', 'attachments', row.id, null, row);
   res.status(201).json(row);
 }));
-core.get('/attachments/:id', requirePerm('dashboard.read'), ah(async (req, res) => {
+core.get('/attachments/:id', ah(async (req, res) => {
+  requireAuth(req);
   const a = await one<any>('SELECT * FROM attachments WHERE id=$1 AND club_id=$2', [req.params.id, req.user!.club_id]);
   if (!a) throw new HttpError(404, 'Pièce introuvable.');
-  if (!['finance.read', 'contracts.read', 'governance.read'].some((p) => userCan(req, p as any))) throw new HttpError(403, 'Accès refusé.');
+  if (!(await canOpenAttachment(req, a))) throw new HttpError(403, 'Accès refusé : vos droits ne permettent pas d’ouvrir cette pièce.');
   res.setHeader('Content-Type', a.mime);
   res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(a.filename)}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
